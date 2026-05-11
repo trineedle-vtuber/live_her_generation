@@ -1,0 +1,351 @@
+import { mkdir, readdir, readFile, writeFile } from 'fs/promises'
+import { extname, join } from 'path'
+import { randomUUID } from 'node:crypto'
+import { generateWan22I2vSpicy } from '../mulerouter/wan22I2vSpicy.js'
+import {
+  downloadToBuffer,
+  ensureDirectory,
+  ensureFilenameWithExt,
+} from './saveMedia.js'
+
+/**
+ * 성인용 영상 자동화 — auto-comfy `batch.service.ts` 의 압축 포팅.
+ *  - 입력: `폴더/<pose>/img.png` 트리.
+ *  - 각 이미지마다 `videosPerImage` 만큼 Wan2.2 Spicy I2V 를 호출.
+ *  - 모든 호출은 **랜덤 시드** (Wan22 Spicy 서버측에서 자동 생성). 결정적 재현이
+ *    필요한 시나리오가 아니라 다양성 위주 운영에 맞춰 설계.
+ *  - 결과 mp4 를 `outputFolder/<pose>/` 로 저장.
+ *
+ * 차이점:
+ *  - ComfyUI/RunPod/큐 매니저 의존부 없음 (서버측 API 호출만).
+ *  - WebSocket 진행률 broadcast 없이 `status` JSON 폴링.
+ */
+
+/** 같은 폴더로 묶을 포즈 변형 — auto-comfy poseMapping 동일. */
+const POSE_FOLDER_ALIAS: Record<string, string> = {
+  SingleFootjob: 'Footjob',
+  DoubleFootjob: 'Footjob',
+  PaizuriNoTongue: 'Paizuri',
+}
+
+const VIDEO_IMAGE_EXTS = new Set([
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+  '.bmp',
+])
+
+export type BatchDuration = 5 | 8
+export type BatchResolution = '480p' | '720p'
+
+export interface ImageTask {
+  poseName: string
+  imagePath: string
+  imageName: string
+}
+
+export interface BatchJob {
+  id: string
+  folderPath: string
+  outputFolderPath: string
+  prefixPrompt: string
+  /** 입력 이미지 1장당 호출할 Wan2.2 Spicy 횟수 (모두 랜덤 시드). */
+  videosPerImage: number
+  duration: BatchDuration
+  resolution: BatchResolution
+  status: 'pending' | 'running' | 'paused' | 'completed' | 'failed' | 'stopped'
+  currentImageIndex: number
+  totalImages: number
+  currentVideoIndex: number
+  totalVideos: number
+  createdAt: string
+  completedAt?: string
+  error?: string
+  logs: string[]
+}
+
+interface PoseEntry {
+  prompt: string
+  negativePrompt?: string
+}
+
+class AdultVideoBatchService {
+  private jobs = new Map<string, BatchJob>()
+  private paused = new Map<string, boolean>()
+  private stopped = new Map<string, boolean>()
+  private poseConfig: Record<string, PoseEntry> = {}
+  private poseConfigLoaded = false
+
+  /** lazy 로드 — 라우트에서 첫 사용 시점에 로드. */
+  async ensurePoseConfig(filePath: string): Promise<void> {
+    if (this.poseConfigLoaded) return
+    try {
+      const raw = await readFile(filePath, 'utf-8')
+      this.poseConfig = JSON.parse(raw) as Record<string, PoseEntry>
+      this.poseConfigLoaded = true
+    } catch (e) {
+      console.error('[adultVideoBatch] pose config load failed:', e)
+      this.poseConfig = {}
+      this.poseConfigLoaded = true
+    }
+  }
+
+  getPoseNames(): string[] {
+    return Object.keys(this.poseConfig)
+  }
+
+  private addLog(jobId: string, message: string): void {
+    const job = this.jobs.get(jobId)
+    if (!job) return
+    const line = `[${new Date().toISOString()}] ${message}`
+    job.logs.push(line)
+    console.log(`[adult-video-batch ${jobId.slice(0, 8)}] ${message}`)
+  }
+
+  async scanFolder(folderPath: string): Promise<ImageTask[]> {
+    const tasks: ImageTask[] = []
+    const entries = await readdir(folderPath, { withFileTypes: true })
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue
+      const poseName = entry.name
+      const poseFolder = join(folderPath, poseName)
+      let files: string[] = []
+      try {
+        files = await readdir(poseFolder)
+      } catch {
+        continue
+      }
+      for (const file of files) {
+        const ext = extname(file).toLowerCase()
+        if (!VIDEO_IMAGE_EXTS.has(ext)) continue
+        tasks.push({
+          poseName,
+          imagePath: join(poseFolder, file),
+          imageName: file,
+        })
+      }
+    }
+    return tasks
+  }
+
+  async createJob(params: {
+    folderPath: string
+    outputFolderPath: string
+    prefixPrompt: string
+    videosPerImage: number
+    duration: BatchDuration
+    resolution: BatchResolution
+  }): Promise<BatchJob> {
+    const tasks = await this.scanFolder(params.folderPath)
+    const videosPerImage = Math.max(
+      1,
+      Math.min(6, Math.floor(params.videosPerImage)),
+    )
+    const job: BatchJob = {
+      id: randomUUID(),
+      folderPath: params.folderPath,
+      outputFolderPath: params.outputFolderPath,
+      prefixPrompt: params.prefixPrompt,
+      videosPerImage,
+      duration: params.duration,
+      resolution: params.resolution,
+      status: 'pending',
+      currentImageIndex: 0,
+      totalImages: tasks.length,
+      currentVideoIndex: 0,
+      totalVideos: tasks.length * videosPerImage,
+      createdAt: new Date().toISOString(),
+      logs: [],
+    }
+    this.jobs.set(job.id, job)
+    this.paused.set(job.id, false)
+    this.stopped.set(job.id, false)
+    this.addLog(
+      job.id,
+      `Created batch job: ${tasks.length} images × ${videosPerImage} random-seed videos`,
+    )
+    return job
+  }
+
+  /** 백그라운드로 실행 시작 (Promise 반환은 즉시). */
+  startJob(jobId: string): void {
+    const job = this.jobs.get(jobId)
+    if (!job) throw new Error(`Job ${jobId} not found`)
+    if (job.status === 'running') {
+      throw new Error(`Job ${jobId} is already running`)
+    }
+    void this.runJob(jobId)
+  }
+
+  pauseJob(jobId: string): void {
+    const job = this.jobs.get(jobId)
+    if (!job) throw new Error(`Job ${jobId} not found`)
+    if (job.status !== 'running') {
+      throw new Error(`Job ${jobId} is not running`)
+    }
+    this.paused.set(jobId, true)
+    job.status = 'paused'
+    this.addLog(jobId, 'Paused')
+  }
+
+  resumeJob(jobId: string): void {
+    const job = this.jobs.get(jobId)
+    if (!job) throw new Error(`Job ${jobId} not found`)
+    if (job.status !== 'paused') {
+      throw new Error(`Job ${jobId} is not paused`)
+    }
+    this.paused.set(jobId, false)
+    job.status = 'running'
+    this.addLog(jobId, 'Resumed')
+  }
+
+  stopJob(jobId: string): void {
+    const job = this.jobs.get(jobId)
+    if (!job) throw new Error(`Job ${jobId} not found`)
+    this.stopped.set(jobId, true)
+    this.paused.set(jobId, false)
+    if (job.status !== 'completed' && job.status !== 'failed') {
+      job.status = 'stopped'
+    }
+    this.addLog(jobId, 'Stop requested')
+  }
+
+  getJob(jobId: string): BatchJob | undefined {
+    return this.jobs.get(jobId)
+  }
+
+  getAllJobs(): BatchJob[] {
+    return Array.from(this.jobs.values()).sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt),
+    )
+  }
+
+  private async runJob(jobId: string): Promise<void> {
+    const job = this.jobs.get(jobId)
+    if (!job) return
+
+    job.status = 'running'
+    this.addLog(jobId, 'Run start')
+
+    try {
+      const tasks = await this.scanFolder(job.folderPath)
+      job.totalImages = tasks.length
+      job.totalVideos = tasks.length * job.videosPerImage
+
+      for (let i = 0; i < tasks.length; i++) {
+        while (this.paused.get(jobId)) {
+          await this.sleep(1000)
+        }
+        if (this.stopped.get(jobId)) {
+          job.status = 'stopped'
+          this.addLog(jobId, 'Stopped by user')
+          return
+        }
+
+        const task = tasks[i]
+        job.currentImageIndex = i + 1
+        this.addLog(
+          jobId,
+          `Image ${i + 1}/${tasks.length}: ${task.poseName}/${task.imageName}`,
+        )
+        await this.processImage(jobId, task)
+      }
+
+      job.status = 'completed'
+      job.completedAt = new Date().toISOString()
+      this.addLog(jobId, 'Completed')
+    } catch (e) {
+      job.status = 'failed'
+      job.error = e instanceof Error ? e.message : String(e)
+      this.addLog(jobId, `Failed: ${job.error}`)
+    }
+  }
+
+  private async processImage(jobId: string, task: ImageTask): Promise<void> {
+    const job = this.jobs.get(jobId)
+    if (!job) return
+
+    const folderName = POSE_FOLDER_ALIAS[task.poseName] ?? task.poseName
+    const poseOutput = join(job.outputFolderPath, folderName)
+    await mkdir(poseOutput, { recursive: true })
+
+    const pose = this.poseConfig[task.poseName]
+    const posePrompt = pose?.prompt ?? ''
+    const fullPrompt = [job.prefixPrompt, posePrompt]
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .join(', ')
+
+    const existing = await readdir(poseOutput).catch(() => [] as string[])
+    const existingCount = existing.filter((f) =>
+      f.toLowerCase().endsWith('.mp4'),
+    ).length
+
+    // 이미지 → data URI (mulerouter 입력 형식).
+    const buf = await readFile(task.imagePath)
+    const ext = extname(task.imageName).toLowerCase()
+    const mime =
+      ext === '.png'
+        ? 'image/png'
+        : ext === '.webp'
+          ? 'image/webp'
+          : ext === '.bmp'
+            ? 'image/bmp'
+            : 'image/jpeg'
+    const dataUri = `data:${mime};base64,${buf.toString('base64')}`
+
+    const videosPerImage = job.videosPerImage
+    for (let i = 0; i < videosPerImage; i++) {
+      while (this.paused.get(jobId)) {
+        await this.sleep(1000)
+      }
+      if (this.stopped.get(jobId)) return
+
+      job.currentVideoIndex = i + 1
+
+      this.addLog(
+        jobId,
+        `  → video ${i + 1}/${videosPerImage} (random seed)`,
+      )
+
+      try {
+        const result = await generateWan22I2vSpicy({
+          image: dataUri,
+          prompt: fullPrompt || posePrompt || job.prefixPrompt,
+          duration: job.duration,
+          resolution: job.resolution,
+          // 항상 랜덤 — Wan22 Spicy 가 서버에서 시드 생성 후 result.seed 로 반환.
+          seed: null,
+        })
+        const url = result.videoUrls[0]
+        if (!url) {
+          this.addLog(jobId, `  ! upstream returned no video url`)
+          continue
+        }
+        const seq = existingCount + i + 1
+        const baseName = `${folderName}_${String(seq).padStart(5, '0')}_seed-${result.seed}`
+        const { buffer, contentType } = await downloadToBuffer(url)
+        const finalName = ensureFilenameWithExt(
+          undefined,
+          contentType ?? 'video/mp4',
+          url,
+          baseName,
+        )
+        await ensureDirectory(poseOutput)
+        const fullPath = join(poseOutput, finalName)
+        await writeFile(fullPath, buffer)
+        this.addLog(jobId, `  ✓ saved ${finalName}`)
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e)
+        this.addLog(jobId, `  ✗ video ${i + 1} failed: ${msg}`)
+      }
+    }
+  }
+
+  private sleep(ms: number): Promise<void> {
+    return new Promise((r) => setTimeout(r, ms))
+  }
+}
+
+export const adultVideoBatchService = new AdultVideoBatchService()

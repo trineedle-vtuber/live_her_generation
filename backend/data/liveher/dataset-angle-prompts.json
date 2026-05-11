@@ -1,0 +1,26 @@
+{
+  "front": {
+    "prompt": "Edit the image to show the same character from the reference image in a straight front view, facing the camera directly, isolated on transparent background, remove all background elements, focus on face only."
+  },
+  "front2": {
+    "prompt": "Edit the image to show the same character from the reference image, smiling in a straight front view, facing the camera directly, isolated on transparent background, remove all background elements, focus on face only."
+  },
+  "sideLeft": {
+    "prompt": "Edit the image to show the same character from the reference image in a left side profile view, head turned 90 degrees left, isolated on transparent background, remove all background elements, focus on face only."
+  },
+  "sideRight": {
+    "prompt": "Edit the image to show the same character from the reference image in a right side profile view, head turned 90 degrees right, isolated on transparent background, remove all background elements, focus on face only."
+  },
+  "threeQuarterLeft": {
+    "prompt": "Edit the image to show the same character from the reference image in a left 3/4 view, head turned slightly left at 45 degrees, isolated on transparent background, remove all background elements, focus on face only."
+  },
+  "threeQuarterRight": {
+    "prompt": "Edit the image to show the same character from the reference image in a right 3/4 view, head turned slightly right at 45 degrees, isolated on transparent background, remove all background elements, focus on face only."
+  },
+  "upward": {
+    "prompt": "Edit the image to show the same character from the reference image looking slightly upward, top-down angle as if viewed from above, isolated on transparent background, remove all background elements, focus on face only."
+  },
+  "downward": {
+    "prompt": "Edit the image to show the same character from the reference image looking slightly downward, bottom-up angle as if viewed from below, isolated on transparent background, remove all background elements, focus on face only."
+  }
+}

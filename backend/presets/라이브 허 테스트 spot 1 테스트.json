@@ -1,0 +1,17 @@
+{
+  "characterPrefix": "A beautiful korean girl with slender body, small breast, ",
+  "seedreamExtraPrefix": "",
+  "adultPoseExtra": "",
+  "faceSwapExtraPrefix": "韩风冷色调网红美白滤镜，日本萝莉脸，极致冷白皮，白嫩幼，overexposure，通体雪白，细腻毛孔与真实绒毛清晰可见。高清现实主义风格，细节丰富，动态光影，8K超清。",
+  "faceSwapLoras": [
+    {
+      "on": true,
+      "lora": "ZI-Somin.safetensors",
+      "strength": 0.8
+    }
+  ],
+  "outputFolder": "",
+  "autoSaveToFolder": true,
+  "name": "라이브 허 테스트 spot 1 테스트",
+  "updatedAt": "2026-05-08T08:23:17.553Z"
+}
