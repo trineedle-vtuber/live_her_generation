@@ -1,0 +1,13 @@
+{
+  "characterPrefix": "A young Korean woman with long dark brown hair styled in loose soft waves, featuring a natural side part with voluminous layered bangs swept gently across the forehead and delicate face-framing strands around the cheeks. She has white smooth skin, slender body, small breast. ",
+  "seedreamExtraPrefix": "",
+  "adultPoseExtra": "A luxurious modern New York hotel room at night, large floor-to-ceiling windows overlooking a glowing Manhattan skyline, soft warm bedside lighting, neatly made white bed sheets, elegant contemporary interior, cozy cinematic atmosphere, upscale urban hotel aesthetic, realistic nighttime city view, calm ambient lighting, premium high-rise suite mood.",
+  "faceSwapExtraPrefix": "韩风冷色调网红美白滤镜，日本萝莉脸，极致冷白皮，白嫩幼，overexposure，通体雪白，细腻毛孔与真实绒毛清晰可见。高清现实主义风格，细节丰富，动态光影，8K超清。",
+  "faceSwapSeedreamPrompt": "Synthesize the face of the person from first image into the transparent face area of second image, accurately reflecting their facial features and expression. The synthesized face should blend naturally with the overall lighting, skin tone, pose, and background of second image The goal is to generate a realistic image as if the person were posing in that place from the beginning. Keep the face details, hair, and skin texture consistent with the original image while applying natural depth and lighting.",
+  "faceSwapSeedreamPromptPrefix": "",
+  "faceSwapSeedreamPromptSuffix": "",
+  "outputFolder": "",
+  "autoSaveToFolder": true,
+  "name": "002 김다은 spot 1 뉴욕 호텔",
+  "updatedAt": "2026-05-18T05:23:52.480Z"
+}

@@ -15,7 +15,9 @@ export type Wan26ImageParams = {
   /** 1–4 (API default 4; we default 1 in routes to reduce cost unless set). */
   n?: number
   seed?: number | null
-  /** Omit or true → API default on; explicit false disables safety filter. */
+  /**
+   * Upstream `safety_filter`. 기본은 끔(`false`). `true`로만 명시하면 켜짐.
+   */
   safetyFilter?: boolean | null
 }
 
@@ -51,9 +53,8 @@ export async function generateWan26Image(
     body.size = String(params.size).trim()
   }
 
-  if (params.safetyFilter === false) {
-    body.safety_filter = false
-  }
+  // MuleRouter/Alibaba: 기본은 콘텐츠 안전 검사 끔. true 로만 켬.
+  body.safety_filter = params.safetyFilter === true
 
   const { status, data } = await mulerouterPostJson(WAN26_IMAGE_PATH, body)
   const { imageUrls, taskId } = await resolveTaskAfterCreate(WAN26_IMAGE_PATH, status, data)

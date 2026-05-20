@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 // React 권장 "previous-prop 비교" 패턴 (render 중 setState) 로 처리.
 import {
   adultVideoBatchClient,
+  type AdultWanI2vModel,
   type BatchImageTask,
   type BatchJob,
 } from '../api/adultVideoBatchClient'
@@ -12,10 +13,10 @@ import type { LiveHerPresetFields } from '../types/characterPreset'
 /**
  * 성인용 영상 자동화 — auto-comfy `BatchProcessor.tsx` 의 LiveHer 압축 포팅.
  *
- *  - 입력 폴더(고정 readonly): 작업공간의 `paths.imageAdult` (= 성인용 이미지 = FaceSwap 결과).
+ *  - 입력 폴더(고정 readonly): 작업공간의 `paths.imageAdult` (= 성인용 이미지 루트; Face Swap 결과 포함).
  *  - 출력 폴더(고정 readonly): `paths.videoAdult` (= 성인용 영상).
  *  - 접두 프롬프트는 프리셋의 `characterPrefix` 를 자동 prefill, 사용자가 수정 가능.
- *  - 옵션: 고정 시드 개수(2/3), 랜덤 시드 2개 추가 토글, duration(5/8), resolution(480p/720p).
+ *  - 옵션: 2.2 Spicy / 2.7 Spicy I2V, 길이·해상도(모델별), 입력 1장당 영상 수(1–6).
  *  - 진행률은 `GET /:jobId/status` 폴링으로 갱신 (실행 중일 때 2초 간격).
  *
  * 폴더/카테고리 매핑은 `frontend/src/liveher/outputLayout.ts` `PANEL_CATEGORY` 와 백엔드
@@ -40,8 +41,11 @@ export default function AdultVideoBatchPanel({ presetFields }: Props) {
   // 입력 1장당 호출할 Wan2.2 Spicy 횟수. 시드는 매 호출마다 서버측 랜덤 (재현
   // 불필요한 운영 흐름 — 다양성만 챙기면 충분).
   const [videosPerImage, setVideosPerImage] = useState<number>(3)
-  const [duration, setDuration] = useState<5 | 8>(5)
-  const [resolution, setResolution] = useState<'480p' | '720p'>('720p')
+  const [wanModel, setWanModel] = useState<AdultWanI2vModel>('wan27')
+  const [duration, setDuration] = useState<number>(5)
+  const [resolution, setResolution] = useState<'480p' | '720p' | '1080p'>(
+    '720p',
+  )
 
   const [scanning, setScanning] = useState(false)
   const [scanned, setScanned] = useState<BatchImageTask[]>([])
@@ -121,6 +125,7 @@ export default function AdultVideoBatchPanel({ presetFields }: Props) {
         outputFolderPath: outputPath,
         prefixPrompt: prefixPrompt.trim(),
         videosPerImage,
+        wanModel,
         duration,
         resolution,
       })
@@ -141,6 +146,7 @@ export default function AdultVideoBatchPanel({ presetFields }: Props) {
     outputPath,
     prefixPrompt,
     videosPerImage,
+    wanModel,
     duration,
     resolution,
     localLog,
@@ -199,11 +205,11 @@ export default function AdultVideoBatchPanel({ presetFields }: Props) {
 
   const overallProgress = useMemo(() => {
     if (!job || job.totalVideos === 0) return 0
+    const vpi = job.videosPerImage
     const done =
-      Math.max(0, job.currentImageIndex - 1) * videosPerImage +
-      job.currentVideoIndex
+      Math.max(0, job.currentImageIndex - 1) * vpi + job.currentVideoIndex
     return Math.min(100, Math.round((done / job.totalVideos) * 100))
-  }, [job, videosPerImage])
+  }, [job])
 
   const isRunning = job?.status === 'running'
   const isPaused = job?.status === 'paused'
@@ -213,8 +219,8 @@ export default function AdultVideoBatchPanel({ presetFields }: Props) {
     <section className="panel">
       <p className="sub hint" style={{ margin: 0 }}>
         성인용 이미지(스팟의 <code>성인용 이미지</code> 폴더, 포즈별 하위 폴더 트리)를 일괄
-        스캔해 Wan 2.2 Spicy I2V 로 영상을 생성하고 <code>성인용 영상/&lt;포즈&gt;/</code> 로
-        저장합니다. 포즈 프롬프트는{' '}
+        스캔해 <strong>2.2 Spicy / 2.7 Spicy I2V</strong>(MuleRouter)로 영상을 만들고{' '}
+        <code>성인용 영상/&lt;포즈&gt;/</code> 에 저장합니다. 포즈 프롬프트는{' '}
         <code>backend/data/liveher/adult-video-prompts.json</code>{' '}
         (auto-comfy <code>pose-config.json</code> 1:1 사본)에서 관리합니다.
       </p>
@@ -270,29 +276,92 @@ export default function AdultVideoBatchPanel({ presetFields }: Props) {
         </label>
 
         <label className="field">
-          <span>길이 (초)</span>
+          <span>I2V 모델</span>
           <select
-            value={String(duration)}
-            onChange={(e) => setDuration(e.target.value === '8' ? 8 : 5)}
+            value={wanModel}
             disabled={isLive}
+            onChange={(e) => {
+              const m = e.target.value as AdultWanI2vModel
+              setWanModel(m)
+              if (m === 'wan27') {
+                setResolution((prev) =>
+                  prev === '480p' ? '720p' : prev,
+                )
+                setDuration((prev) =>
+                  Math.max(2, Math.min(15, prev)),
+                )
+              } else {
+                setResolution((prev) =>
+                  prev === '1080p' ? '720p' : prev,
+                )
+                setDuration((prev) => (prev >= 8 ? 8 : 5))
+              }
+            }}
           >
-            <option value="5">5초</option>
-            <option value="8">8초</option>
+            <option value="wan22">2.2 Spicy</option>
+            <option value="wan27">2.7 Spicy</option>
           </select>
         </label>
 
         <label className="field">
+          <span>길이 (초)</span>
+          {wanModel === 'wan22' ? (
+            <select
+              value={String(duration)}
+              onChange={(e) =>
+                setDuration(e.target.value === '8' ? 8 : 5)
+              }
+              disabled={isLive}
+            >
+              <option value="5">5초</option>
+              <option value="8">8초</option>
+            </select>
+          ) : (
+            <input
+              type="number"
+              min={2}
+              max={15}
+              value={duration}
+              onChange={(e) => {
+                const n = Number(e.target.value)
+                setDuration(
+                  Number.isFinite(n)
+                    ? Math.max(2, Math.min(15, Math.floor(n)))
+                    : 5,
+                )
+              }}
+              disabled={isLive}
+            />
+          )}
+        </label>
+
+        <label className="field">
           <span>해상도</span>
-          <select
-            value={resolution}
-            onChange={(e) =>
-              setResolution(e.target.value === '720p' ? '720p' : '480p')
-            }
-            disabled={isLive}
-          >
-            <option value="480p">480p</option>
-            <option value="720p">720p</option>
-          </select>
+          {wanModel === 'wan22' ? (
+            <select
+              value={resolution === '1080p' ? '720p' : resolution}
+              onChange={(e) =>
+                setResolution(e.target.value === '720p' ? '720p' : '480p')
+              }
+              disabled={isLive}
+            >
+              <option value="480p">480p</option>
+              <option value="720p">720p</option>
+            </select>
+          ) : (
+            <select
+              value={resolution === '480p' ? '720p' : resolution}
+              onChange={(e) =>
+                setResolution(
+                  e.target.value === '1080p' ? '1080p' : '720p',
+                )
+              }
+              disabled={isLive}
+            >
+              <option value="720p">720p</option>
+              <option value="1080p">1080p</option>
+            </select>
+          )}
         </label>
 
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
@@ -344,15 +413,23 @@ export default function AdultVideoBatchPanel({ presetFields }: Props) {
               <code>{job.id.slice(0, 8)}…</code>
             </div>
             <div>
+              모델:{' '}
+              <code>
+                {job.wanModel === 'wan27' ? '2.7 Spicy' : '2.2 Spicy'}
+              </code>
+              {' · '}
+              {job.duration}s · <code>{job.resolution}</code>
+            </div>
+            <div>
               이미지 진행: <strong>{job.currentImageIndex}</strong> /{' '}
               <strong>{job.totalImages}</strong> · 현재 이미지의 영상:{' '}
               <strong>{job.currentVideoIndex}</strong> /{' '}
-              <strong>{videosPerImage}</strong>
+              <strong>{job.videosPerImage}</strong>
             </div>
             <div>
               전체 진행률: <strong>{overallProgress}%</strong> (
               <strong>{job.totalVideos}</strong>개 중{' '}
-              {Math.max(0, job.currentImageIndex - 1) * videosPerImage +
+              {Math.max(0, job.currentImageIndex - 1) * job.videosPerImage +
                 job.currentVideoIndex}{' '}
               완료)
             </div>

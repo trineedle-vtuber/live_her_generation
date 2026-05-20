@@ -87,7 +87,7 @@ export function getSeedreamEndpointId(): string {
 /**
  * Path to the Moody Face-Swap workflow JSON. The current `V2` file is exported in
  * ComfyUI **API JSON** format already (no LiteGraph→API conversion required), so
- * `/faceswap/run` parses and patches it directly.
+ * `/faceswap/legacy/run` parses and patches it directly.
  *
  * `MOODY_WORKFLOW_API_JSON_PATH` env override takes precedence (back-compat name);
  * falls back to legacy `MOODY_WORKFLOW_UI_PATH`.
@@ -119,4 +119,30 @@ export function getLiveHerDriveRoot(): string {
   const raw = process.env.LIVEHER_DRIVE_ROOT?.trim()
   if (raw) return resolve(raw)
   return getProjectDriveRoot()
+}
+
+
+/** OpenAI API base (GPT Image 등). 기본 https://api.openai.com */
+export function getOpenAiBaseUrl(): string {
+  const o = process.env.OPENAI_BASE_URL?.trim()
+  if (o) return o.replace(/\/$/, '')
+  return 'https://api.openai.com'
+}
+
+export function getOpenAiApiKey(): string {
+  const key = process.env.OPENAI_API_KEY?.trim()
+  if (!key) {
+    throw new Error('Missing OPENAI_API_KEY in environment.')
+  }
+  return key
+}
+
+/** `POST /v1/images/generations` · `POST /v1/images/edits` axios 타임아웃(ms). 미설정 시 15분. */
+export function getOpenAiImageRequestTimeoutMs(): number {
+  const raw = process.env.OPENAI_IMAGE_TIMEOUT_MS?.trim()
+  const fallback = 900_000
+  if (!raw) return fallback
+  const n = Number.parseInt(raw, 10)
+  if (!Number.isFinite(n) || n < 60_000) return fallback
+  return Math.min(n, 3_600_000)
 }

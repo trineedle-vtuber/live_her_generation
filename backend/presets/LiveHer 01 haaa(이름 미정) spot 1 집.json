@@ -1,0 +1,13 @@
+{
+  "characterPrefix": "A young Korean woman with long dark brown hair styled in soft natural waves, featuring a deep side part and airy face-framing layers that gently fall along the cheeks and jawline. She has white fair smooth skin, small breast, flat breast, slender body and an elegant clean visual with a soft natural appearance.",
+  "seedreamExtraPrefix": "A young Korean woman with long dark brown hair styled in soft natural waves, featuring a deep side part and airy face-framing layers that gently fall along the cheeks and jawline. She has white fair smooth skin, and an elegant clean visual with a soft natural appearance.",
+  "adultPoseExtra": "in A bright modern apartment bedroom with large floor-to-ceiling windows, soft natural daylight, clean white and beige interior, a neatly made bed with minimalist decor, warm wooden wall panels, cozy lounge chair and ottoman, elegant side table, indoor plants, and a calm luxury studio apartment atmosphere. Realistic contemporary interior design, airy spacious feeling, soft ambient lighting, upscale urban home aesthetic.",
+  "faceSwapExtraPrefix": "韩风冷色调网红美白滤镜，日本萝莉脸，极致冷白皮，白嫩幼，overexposure，通体雪白，细腻毛孔与真实绒毛清晰可见。高清现实主义风格，细节丰富，动态光影，8K超清。",
+  "faceSwapSeedreamPrompt": "Synthesize the face of the person from first image into the transparent face area of second image, accurately reflecting their facial features and expression. The synthesized face should blend naturally with the overall lighting, skin tone, pose, and background of second image The goal is to generate a realistic image as if the person were posing in that place from the beginning. Keep the face details, hair, and skin texture consistent with the original image while applying natural depth and lighting.",
+  "faceSwapSeedreamPromptPrefix": "",
+  "faceSwapSeedreamPromptSuffix": "",
+  "outputFolder": "",
+  "autoSaveToFolder": true,
+  "name": "LiveHer 01 haaa(이름 미정) spot 1 집",
+  "updatedAt": "2026-05-14T07:09:36.241Z"
+}

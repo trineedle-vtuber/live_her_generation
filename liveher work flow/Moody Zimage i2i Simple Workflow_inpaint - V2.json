@@ -1,11 +1,8 @@
 {
   "9": {
     "inputs": {
-      "filename_prefix": "image/2026-05-08/141916",
-      "images": [
-        "170",
-        0
-      ]
+      "filename_prefix": "image/2026-05-13/120339",
+      "images": ["129", 0]
     },
     "class_type": "SaveImage",
     "_meta": {
@@ -34,10 +31,7 @@
   },
   "42": {
     "inputs": {
-      "conditioning": [
-        "45",
-        0
-      ]
+      "conditioning": ["45", 0]
     },
     "class_type": "ConditioningZeroOut",
     "_meta": {
@@ -46,14 +40,8 @@
   },
   "45": {
     "inputs": {
-      "text": [
-        "498",
-        0
-      ],
-      "clip": [
-        "446",
-        1
-      ]
+      "text": ["498", 0],
+      "clip": ["446", 1]
     },
     "class_type": "CLIPTextEncode",
     "_meta": {
@@ -73,10 +61,7 @@
   "47": {
     "inputs": {
       "shift": 3,
-      "model": [
-        "446",
-        0
-      ]
+      "model": ["446", 0]
     },
     "class_type": "ModelSamplingAuraFlow",
     "_meta": {
@@ -90,23 +75,17 @@
           {
             "name": "A",
             "selected": true,
-            "url": "/api/view?filename=rgthree.compare._temp_vyumd_00033_.png&type=temp&subfolder=&rand=0.019401922328799004"
+            "url": "/api/view?filename=rgthree.compare._temp_pdcfp_00001_.png&type=temp&subfolder=&rand=0.37349030294061925"
           },
           {
             "name": "B",
             "selected": true,
-            "url": "/api/view?filename=rgthree.compare._temp_vyumd_00034_.png&type=temp&subfolder=&rand=0.8258329982582361"
+            "url": "/api/view?filename=rgthree.compare._temp_pdcfp_00002_.png&type=temp&subfolder=&rand=0.5489773553629462"
           }
         ]
       },
-      "image_a": [
-        "170",
-        0
-      ],
-      "image_b": [
-        "129",
-        0
-      ]
+      "image_a": ["129", 0],
+      "image_b": ["129", 0]
     },
     "class_type": "Image Comparer (rgthree)",
     "_meta": {
@@ -115,78 +94,12 @@
   },
   "129": {
     "inputs": {
-      "samples": [
-        "483",
-        0
-      ],
-      "vae": [
-        "40",
-        0
-      ]
+      "samples": ["483", 0],
+      "vae": ["40", 0]
     },
     "class_type": "VAEDecode",
     "_meta": {
       "title": "VAE 디코드"
-    }
-  },
-  "170": {
-    "inputs": {
-      "upscale_by": [
-        "175",
-        0
-      ],
-      "seed": 520,
-      "steps": 4,
-      "cfg": 1,
-      "sampler_name": "dpmpp_2m_sde",
-      "scheduler": "sgm_uniform",
-      "denoise": 0.26,
-      "mode_type": "Chess",
-      "tile_width": [
-        "176",
-        0
-      ],
-      "tile_height": [
-        "172",
-        0
-      ],
-      "mask_blur": 64,
-      "tile_padding": 96,
-      "seam_fix_mode": "None",
-      "seam_fix_denoise": 1,
-      "seam_fix_width": 64,
-      "seam_fix_mask_blur": 8,
-      "seam_fix_padding": 16,
-      "force_uniform_tiles": true,
-      "tiled_decode": false,
-      "image": [
-        "129",
-        0
-      ],
-      "model": [
-        "47",
-        0
-      ],
-      "positive": [
-        "520",
-        0
-      ],
-      "negative": [
-        "526",
-        0
-      ],
-      "vae": [
-        "40",
-        0
-      ],
-      "upscale_model": [
-        "171",
-        0
-      ]
-    },
-    "class_type": "UltimateSDUpscale",
-    "_meta": {
-      "title": "Ultimate SD Upscale"
     }
   },
   "171": {
@@ -201,14 +114,8 @@
   "172": {
     "inputs": {
       "value": "(a*b + (96 * 2))/2",
-      "a": [
-        "450",
-        1
-      ],
-      "b": [
-        "175",
-        0
-      ]
+      "a": ["450", 1],
+      "b": ["175", 0]
     },
     "class_type": "SimpleMath+",
     "_meta": {
@@ -227,14 +134,8 @@
   "176": {
     "inputs": {
       "value": "(a*b + (96 * 2))/2",
-      "a": [
-        "450",
-        0
-      ],
-      "b": [
-        "175",
-        0
-      ]
+      "a": ["450", 0],
+      "b": ["175", 0]
     },
     "class_type": "SimpleMath+",
     "_meta": {
@@ -243,10 +144,7 @@
   },
   "200": {
     "inputs": {
-      "images": [
-        "129",
-        0
-      ]
+      "images": ["129", 0]
     },
     "class_type": "PreviewImage",
     "_meta": {
@@ -264,14 +162,8 @@
         "strength": 0.8
       },
       "➕ Add Lora": "",
-      "model": [
-        "46",
-        0
-      ],
-      "clip": [
-        "39",
-        0
-      ]
+      "model": ["46", 0],
+      "clip": ["39", 0]
     },
     "class_type": "Power Lora Loader (rgthree)",
     "_meta": {
@@ -280,10 +172,7 @@
   },
   "450": {
     "inputs": {
-      "image": [
-        "129",
-        0
-      ]
+      "image": ["129", 0]
     },
     "class_type": "GetImageSize",
     "_meta": {
@@ -292,14 +181,8 @@
   },
   "452": {
     "inputs": {
-      "samples": [
-        "483",
-        0
-      ],
-      "vae": [
-        "40",
-        0
-      ]
+      "samples": ["483", 0],
+      "vae": ["40", 0]
     },
     "class_type": "VAEDecode",
     "_meta": {
@@ -317,10 +200,7 @@
   },
   "455": {
     "inputs": {
-      "images": [
-        "452",
-        0
-      ]
+      "images": ["452", 0]
     },
     "class_type": "PreviewImage",
     "_meta": {
@@ -334,23 +214,17 @@
           {
             "name": "A",
             "selected": true,
-            "url": "/api/view?filename=rgthree.compare._temp_agpxp_00033_.png&type=temp&subfolder=&rand=0.6134235141212324"
+            "url": "/api/view?filename=rgthree.compare._temp_kaiaj_00001_.png&type=temp&subfolder=&rand=0.6944770089386174"
           },
           {
             "name": "B",
             "selected": true,
-            "url": "/api/view?filename=rgthree.compare._temp_agpxp_00034_.png&type=temp&subfolder=&rand=0.05388314369346425"
+            "url": "/api/view?filename=rgthree.compare._temp_kaiaj_00002_.png&type=temp&subfolder=&rand=0.6107638066982976"
           }
         ]
       },
-      "image_a": [
-        "170",
-        0
-      ],
-      "image_b": [
-        "170",
-        0
-      ]
+      "image_a": ["129", 0],
+      "image_b": ["129", 0]
     },
     "class_type": "Image Comparer (rgthree)",
     "_meta": {
@@ -359,11 +233,8 @@
   },
   "471": {
     "inputs": {
-      "filename_prefix": "image/2026-05-08/141916",
-      "images": [
-        "170",
-        0
-      ]
+      "filename_prefix": "image/2026-05-13/120339",
+      "images": ["129", 0]
     },
     "class_type": "SaveImage",
     "_meta": {
@@ -373,10 +244,7 @@
   "483": {
     "inputs": {
       "add_noise": "enable",
-      "noise_seed": [
-        "454",
-        0
-      ],
+      "noise_seed": ["454", 0],
       "steps": 9,
       "cfg": 1,
       "sampler_name": "dpmpp_2m_sde",
@@ -384,22 +252,10 @@
       "start_at_step": 0,
       "end_at_step": 10000,
       "return_with_leftover_noise": "disable",
-      "model": [
-        "47",
-        0
-      ],
-      "positive": [
-        "45",
-        0
-      ],
-      "negative": [
-        "42",
-        0
-      ],
-      "latent_image": [
-        "532",
-        0
-      ]
+      "model": ["47", 0],
+      "positive": ["45", 0],
+      "negative": ["42", 0],
+      "latent_image": ["532", 0]
     },
     "class_type": "KSamplerAdvanced",
     "_meta": {
@@ -418,14 +274,8 @@
   "488": {
     "inputs": {
       "value": "a+b",
-      "a": [
-        "487",
-        0
-      ],
-      "b": [
-        "454",
-        0
-      ]
+      "a": ["487", 0],
+      "b": ["454", 0]
     },
     "class_type": "SimpleMath+",
     "_meta": {
@@ -446,10 +296,7 @@
       "preview_markdown": "",
       "preview_text": "",
       "previewMode": null,
-      "source": [
-        "514",
-        0
-      ]
+      "source": ["514", 0]
     },
     "class_type": "PreviewAny",
     "_meta": {
@@ -458,14 +305,8 @@
   },
   "498": {
     "inputs": {
-      "string_a": [
-        "500",
-        0
-      ],
-      "string_b": [
-        "514",
-        0
-      ],
+      "string_a": ["500", 0],
+      "string_b": ["514", 0],
       "delimiter": ""
     },
     "class_type": "StringConcatenate",
@@ -475,7 +316,7 @@
   },
   "500": {
     "inputs": {
-      "value": "韩风冷色调网红美白滤镜，日本萝莉脸，极致冷白皮，白嫩幼，overexposure，通体雪白，细腻毛孔与真实绒毛清晰可见。高清现实主义风格，细节丰富，动态光影，8K超清。\n\nphotorealistic, 8k, beautiful young korean woman with long black hair, black eyes, completely naked, seductive expression, looking directly at viewer with slight smile, \n\ncompletly nude, no accessories\n"
+      "value": ""
     },
     "class_type": "PrimitiveStringMultiline",
     "_meta": {
@@ -495,10 +336,7 @@
   },
   "514": {
     "inputs": {
-      "string": [
-        "503",
-        0
-      ],
+      "string": ["503", 0],
       "find": "watermark",
       "replace": "nothing"
     },
@@ -509,18 +347,9 @@
   },
   "520": {
     "inputs": {
-      "conditioning_a": [
-        "521",
-        0
-      ],
-      "conditioning_b": [
-        "45",
-        0
-      ],
-      "boolean": [
-        "525",
-        0
-      ]
+      "conditioning_a": ["521", 0],
+      "conditioning_b": ["45", 0],
+      "boolean": ["525", 0]
     },
     "class_type": "Conditioning Input Switch",
     "_meta": {
@@ -529,14 +358,8 @@
   },
   "521": {
     "inputs": {
-      "text": [
-        "522",
-        0
-      ],
-      "clip": [
-        "39",
-        0
-      ]
+      "text": ["522", 0],
+      "clip": ["39", 0]
     },
     "class_type": "CLIPTextEncode",
     "_meta": {
@@ -563,10 +386,7 @@
   },
   "526": {
     "inputs": {
-      "conditioning": [
-        "520",
-        0
-      ]
+      "conditioning": ["520", 0]
     },
     "class_type": "ConditioningZeroOut",
     "_meta": {
@@ -576,18 +396,9 @@
   "532": {
     "inputs": {
       "grow_mask_by": 16,
-      "pixels": [
-        "492",
-        0
-      ],
-      "vae": [
-        "40",
-        0
-      ],
-      "mask": [
-        "492",
-        1
-      ]
+      "pixels": ["492", 0],
+      "vae": ["40", 0],
+      "mask": ["492", 1]
     },
     "class_type": "VAEEncodeForInpaint",
     "_meta": {

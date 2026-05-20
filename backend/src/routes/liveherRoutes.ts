@@ -10,6 +10,9 @@ import {
   getArkApiKey,
   getSeedreamApiModel,
   getProjectDriveRoot,
+  getOpenAiApiKey,
+  getOpenAiBaseUrl,
+  getOpenAiImageRequestTimeoutMs,
 } from '../config.js'
 import { comfyService } from '../comfy/comfyService.js'
 import { comfyManager } from '../comfy/comfyManager.js'
@@ -20,7 +23,11 @@ import {
   DEFAULT_FACE_SWAP_PREFIX,
   MOODY_NODE_IDS,
 } from '../liveher/constants.js'
-import { generateSeedreamImage } from '../seedream/seedreamClient.js'
+import {
+  generateSeedreamImage,
+  generateSeedreamMultiRefImage,
+  SEEDREAM_45_SIZE_4K_9_16,
+} from '../seedream/seedreamClient.js'
 import {
   downloadToBuffer,
   ensureDirectory,
@@ -38,8 +45,7 @@ import { SPOT_CATEGORY_FOLDERS } from '../liveher/folderLayout.js'
 import { getLiveHerDriveRoot } from '../config.js'
 import {
   adultVideoBatchService,
-  type BatchDuration,
-  type BatchResolution,
+  type AdultWanI2vModel,
 } from '../liveher/adultVideoBatch.js'
 import {
   adultRefBatchService,
@@ -54,6 +60,12 @@ import {
   applyFaceSwapLorasToPrompt,
   type FaceSwapLoraEntry,
 } from '../liveher/faceSwapLora.js'
+import {
+  OpenAiImagesRequestError,
+  editGptImage2,
+  generateGptImage2,
+} from '../openai/gptImage2.js'
+import { probeOpenAiModels } from '../openai/openaiHealth.js'
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -208,13 +220,42 @@ function parseVideosPerImage(raw: unknown): number {
   return Math.max(1, Math.min(6, Math.floor(n)))
 }
 
-function parseDuration(raw: unknown): BatchDuration {
-  const n = typeof raw === 'string' ? parseInt(raw, 10) : Number(raw)
-  return n === 8 ? 8 : 5
+function parseWanModel(raw: unknown): AdultWanI2vModel {
+  const s = String(raw ?? '')
+    .trim()
+    .toLowerCase()
+  if (
+    s === 'wan27' ||
+    s === '2.7' ||
+    s === 'wan2.7' ||
+    s === 'wan-27' ||
+    s === 'wan 2.7'
+  ) {
+    return 'wan27'
+  }
+  return 'wan22'
 }
 
-function parseResolution(raw: unknown): BatchResolution {
-  return raw === '720p' ? '720p' : '480p'
+function parseDurationForModel(
+  raw: unknown,
+  model: AdultWanI2vModel,
+): number {
+  const n = typeof raw === 'string' ? parseInt(raw, 10) : Number(raw)
+  if (model === 'wan22') {
+    return n === 8 ? 8 : 5
+  }
+  if (!Number.isFinite(n)) return 5
+  return Math.max(2, Math.min(15, Math.floor(n)))
+}
+
+function parseResolutionForModel(
+  raw: unknown,
+  model: AdultWanI2vModel,
+): string {
+  if (model === 'wan22') {
+    return raw === '720p' ? '720p' : '480p'
+  }
+  return raw === '1080p' ? '1080p' : '720p'
 }
 
 /** 배치 작업 생성 + 즉시 실행 시작. */
@@ -238,13 +279,16 @@ liveherRouter.post('/adult-video-batch/start', async (req, res) => {
       return
     }
 
+    const wanModel = parseWanModel(req.body?.wanModel)
+
     const job = await adultVideoBatchService.createJob({
       folderPath,
       outputFolderPath,
       prefixPrompt,
       videosPerImage: parseVideosPerImage(req.body?.videosPerImage),
-      duration: parseDuration(req.body?.duration),
-      resolution: parseResolution(req.body?.resolution),
+      wanModel,
+      duration: parseDurationForModel(req.body?.duration, wanModel),
+      resolution: parseResolutionForModel(req.body?.resolution, wanModel),
     })
     adultVideoBatchService.startJob(job.id)
     res.json({ success: true, jobId: job.id, job })
@@ -503,6 +547,335 @@ liveherRouter.post('/workspace/save-text', async (req, res) => {
   }
 })
 
+function parseMultipartString(
+  body: Record<string, unknown> | undefined,
+  key: string,
+): string | undefined {
+  const raw = body?.[key]
+  const s = typeof raw === 'string' ? raw.trim() : ''
+  return s !== '' ? s : undefined
+}
+
+function multerFileSlot(
+  files: Record<string, Express.Multer.File[]> | undefined,
+  name: string,
+): Express.Multer.File | undefined {
+  return files?.[name]?.[0]
+}
+
+/**
+ * OpenAI 키 설정 여부와 `GET /v1/models`(짧은 타임아웃) 성공 여부로 연결 상태만 확인함.
+ * `?probe=0` 이면 네트워크 호출 없이 키·base URL 만 확인.
+ * `?timeoutMs=8000` 으로 프로브 타임아웃 조정 가능(500~30000).
+ */
+liveherRouter.get('/openai/health', async (req, res) => {
+  const skipProbe =
+    req.query.probe === '0' ||
+    req.query.probe === 'false' ||
+    req.query.skipNetwork === '1'
+
+  let apiKey = ''
+  let baseUrl = ''
+  try {
+    apiKey = getOpenAiApiKey()
+    baseUrl = getOpenAiBaseUrl()
+  } catch (e) {
+    res.status(503).json({
+      success: false,
+      configured: false,
+      baseUrl: getOpenAiBaseUrl(),
+      error: e instanceof Error ? e.message : 'OPENAI_API_KEY is not configured',
+      hint:
+        '백엔드 .env 에 OPENAI_API_KEY 를 설정하세요. 이미지 생성은 수 분 걸릴 수 있으며, 프로브는 /v1/models 만 호출합니다.',
+    })
+    return
+  }
+
+  if (skipProbe) {
+    res.json({
+      success: true,
+      configured: true,
+      baseUrl,
+      networkProbe: null,
+      hint: '네트워크 검사를 하려면 이 URL 에서 probe 쿼리를 빼거나 probe=1 을 사용하세요.',
+    })
+    return
+  }
+
+  const rawTimeout = Number.parseInt(String(req.query.timeoutMs ?? ''), 10)
+  const timeoutMs = Number.isFinite(rawTimeout) ? rawTimeout : undefined
+
+  const probe = await probeOpenAiModels({ apiKey, baseUrl, timeoutMs })
+  res.json({
+    success: true,
+    configured: true,
+    baseUrl,
+    networkProbe: probe,
+    hint:
+      probe.ok
+        ? 'OpenAI API 가 응답했습니다. 이미지 작업 한 번이 수 분 넘길 수 있으며, 타임아웃은 서버 환경 변수 OPENAI_IMAGE_TIMEOUT_MS(기본 15분)로 늘릴 수 있습니다.'
+        : '프로브 실패 시 키·조직 검증·방화벽·프록시(OPENAI_BASE_URL)를 확인하세요.',
+  })
+})
+
+/** gpt-image-2 요청 시 클라이언트가 `size` 를 안 보내면 사용. 문서 권장 세로 비율 예: 1024x1536 */
+const GPT_IMAGE_2_DEFAULT_SIZE = '1024x1536'
+
+/**
+ * GPT Image (`gpt-image-2`) — 참조 없으면 `/v1/images/generations`,
+ * 참조 1~2장(먼저 `image_first`, 다음 `image_second`)이면 `/v1/images/edits`.
+ */
+liveherRouter.post(
+  '/openai/gpt-image-2',
+  upload.fields([
+    { name: 'image_first', maxCount: 1 },
+    { name: 'image_second', maxCount: 1 },
+  ]),
+  async (req, res) => {
+    let apiKey: string
+    let baseUrl: string
+    try {
+      apiKey = getOpenAiApiKey()
+      baseUrl = getOpenAiBaseUrl()
+    } catch (e) {
+      res.status(503).json({
+        success: false,
+        error: e instanceof Error ? e.message : 'OPENAI_API_KEY is not configured',
+      })
+      return
+    }
+
+    const imageRequestTimeoutMs = getOpenAiImageRequestTimeoutMs()
+
+    const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : ''
+    if (!prompt) {
+      res.status(400).json({
+        success: false,
+        error: 'prompt is required (multipart field prompt)',
+      })
+      return
+    }
+
+    const fc = req.files as Record<string, Express.Multer.File[]> | undefined
+    const first = multerFileSlot(fc, 'image_first')
+    const second = multerFileSlot(fc, 'image_second')
+
+    if (second && !first) {
+      res.status(400).json({
+        success: false,
+        error: 'image_first is required when image_second is uploaded',
+      })
+      return
+    }
+
+    const sizeRaw = parseMultipartString(req.body as Record<string, unknown>, 'size')
+    const size = sizeRaw || GPT_IMAGE_2_DEFAULT_SIZE
+    const quality = parseMultipartString(req.body as Record<string, unknown>, 'quality')
+    const outFmtRaw = parseMultipartString(req.body as Record<string, unknown>, 'output_format')
+    const outputFormat =
+      outFmtRaw === 'png' || outFmtRaw === 'jpeg' || outFmtRaw === 'webp'
+        ? outFmtRaw
+        : undefined
+
+    let nParsed = Number.parseInt(String(req.body?.n ?? ''), 10)
+    if (!Number.isFinite(nParsed)) nParsed = 1
+    const n = Math.min(Math.max(nParsed, 1), 10)
+
+    try {
+      if (!first?.buffer?.length && !second) {
+        const { images } = await generateGptImage2({
+          apiKey,
+          baseUrl,
+          prompt,
+          n,
+          size,
+          timeoutMs: imageRequestTimeoutMs,
+          ...(quality ? { quality } : {}),
+          ...(outputFormat ? { outputFormat } : {}),
+        })
+        res.json({
+          success: true,
+          size,
+          images: images.map((row) => ({
+            b64_json: row.b64_json,
+            ...(row.revised_prompt ? { revised_prompt: row.revised_prompt } : {}),
+          })),
+          ...(outputFormat ? { output_format: outputFormat } : {}),
+        })
+        return
+      }
+
+      const imageParts = [
+        {
+          buffer: first!.buffer,
+          filename:
+            first!.originalname?.replace(/[^\w.-]+/g, '_').slice(0, 200) ||
+            'image_first.png',
+          mime: first!.mimetype || 'image/png',
+        },
+      ]
+
+      if (second?.buffer?.length) {
+        imageParts.push({
+          buffer: second.buffer,
+          filename:
+            second.originalname?.replace(/[^\w.-]+/g, '_').slice(0, 200) ||
+            'image_second.png',
+          mime: second.mimetype || 'image/png',
+        })
+      }
+
+      const { images } = await editGptImage2({
+        apiKey,
+        baseUrl,
+        prompt,
+        imageParts,
+        n,
+        size,
+        timeoutMs: imageRequestTimeoutMs,
+        ...(quality ? { quality } : {}),
+        ...(outputFormat ? { outputFormat } : {}),
+      })
+      res.json({
+        success: true,
+        size,
+        images: images.map((row) => ({
+          b64_json: row.b64_json,
+          ...(row.revised_prompt ? { revised_prompt: row.revised_prompt } : {}),
+        })),
+        ...(outputFormat ? { output_format: outputFormat } : {}),
+      })
+    } catch (e) {
+      if (e instanceof OpenAiImagesRequestError) {
+        res.status(e.status >= 400 && e.status < 600 ? e.status : 502).json({
+          success: false,
+          error: e.message,
+          openai: e.payload,
+        })
+        return
+      }
+      const msg = e instanceof Error ? e.message : 'openai gpt-image-2 failed'
+      res.status(500).json({ success: false, error: msg })
+    }
+  },
+)
+
+liveherRouter.post(
+  '/seedream/multi-ref',
+  upload.fields([
+    { name: 'image_first', maxCount: 1 },
+    { name: 'image_second', maxCount: 1 },
+    { name: 'image_third', maxCount: 1 },
+  ]),
+  async (req, res) => {
+    try {
+      const apiKey = getArkApiKey()
+      if (!apiKey) {
+        res.status(503).json({ error: 'ARK_API_KEY is not configured' })
+        return
+      }
+
+      const prompt =
+        typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : ''
+      if (!prompt) {
+        res.status(400).json({ error: 'prompt is required' })
+        return
+      }
+
+      const grouped = req.files as
+        | Record<string, Express.Multer.File[]>
+        | undefined
+      const first = grouped?.image_first?.[0]
+      const second = grouped?.image_second?.[0]
+      const third = grouped?.image_third?.[0]
+
+      if (second && !first) {
+        res.status(400).json({
+          error: '두 번째 이미지만 올릴 수 없습니다. 첫 번째를 먼저 선택하세요.',
+        })
+        return
+      }
+      if (third && (!first || !second)) {
+        res.status(400).json({
+          error:
+            '세 번째 이미지를 쓰려면 첫 번째·두 번째 이미지를 모두 선택하세요.',
+        })
+        return
+      }
+
+      const images: string[] = []
+      const pushData = (f: Express.Multer.File) => {
+        const mime = f.mimetype || 'application/octet-stream'
+        images.push(`data:${mime};base64,${f.buffer.toString('base64')}`)
+      }
+      if (first) pushData(first)
+      if (second) pushData(second)
+      if (third) pushData(third)
+
+      const urlBlob =
+        typeof req.body?.imageUrls === 'string' ? req.body.imageUrls : ''
+      for (const line of urlBlob
+        .split(/[\n\r,]+/)
+        .map((s: string) => s.trim())
+        .filter(Boolean)) {
+        if (images.length >= 3) break
+        images.push(line)
+      }
+
+      if (images.length < 1) {
+        res.status(400).json({
+          error:
+            '참조 이미지 1–3장: image_first / image_second / image_third 및 imageUrls 중 최소 1개',
+        })
+        return
+      }
+      if (images.length > 3) {
+        res.status(400).json({ error: 'At most 3 reference images allowed' })
+        return
+      }
+
+      const nRaw =
+        typeof req.body?.n === 'string'
+          ? parseInt(req.body.n, 10)
+          : Number(req.body?.n)
+      const n = Number.isFinite(nRaw)
+        ? Math.max(1, Math.min(6, Math.floor(nRaw)))
+        : 1
+
+      const sizeRaw =
+        typeof req.body?.size === 'string' ? req.body.size.trim() : ''
+      const size = sizeRaw || SEEDREAM_45_SIZE_4K_9_16
+
+      const watermark =
+        req.body?.watermark === 'true' || req.body?.watermark === true
+
+      const apiBase = getBytePlusApiBase()
+      const model = getSeedreamApiModel()
+
+      const { imageUrls, taskId } = await generateSeedreamMultiRefImage({
+        apiBase,
+        apiKey,
+        model,
+        referenceImageUrls: images,
+        prompt,
+        size,
+        watermark,
+        n,
+      })
+
+      res.json({
+        imageUrls,
+        imageUrl: imageUrls[0],
+        requestId: taskId,
+        n,
+      })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'seedream multi-ref failed'
+      res.status(500).json({ error: msg })
+    }
+  },
+)
+
 liveherRouter.post(
   '/seedream/dataset-run',
   upload.single('image'),
@@ -674,25 +1047,16 @@ liveherRouter.post('/face-swap-batch/start', async (req, res) => {
       res.status(400).json({ error: 'outputDir is required' })
       return
     }
+    const loraDatasetDir = String(req.body?.loraDatasetDir ?? '').trim()
+    if (!loraDatasetDir) {
+      res.status(400).json({ error: 'loraDatasetDir is required' })
+      return
+    }
     const job = await faceSwapBatchService.createJob({
       inputDir,
       outputDir,
-      characterPrefix:
-        typeof req.body?.characterPrefix === 'string'
-          ? req.body.characterPrefix
-          : '',
-      extraPrefix:
-        typeof req.body?.extraPrefix === 'string' ? req.body.extraPrefix : '',
-      seed:
-        req.body?.seed !== undefined && req.body?.seed !== ''
-          ? Number(req.body.seed)
-          : null,
+      loraDatasetDir,
       soft: Boolean(req.body?.soft),
-      instanceId:
-        typeof req.body?.instanceId === 'string'
-          ? req.body.instanceId.trim() || null
-          : null,
-      autoStopPod: Boolean(req.body?.autoStopPod),
       chunkSize:
         req.body?.chunkSize !== undefined
           ? Number(req.body.chunkSize)
@@ -701,10 +1065,27 @@ liveherRouter.post('/face-swap-batch/start', async (req, res) => {
         req.body?.seedsPerImage !== undefined
           ? Number(req.body.seedsPerImage)
           : undefined,
-      // body.loras 가 명시적으로 안 오면 undefined → 워크플로우 기본 LoRA 유지.
-      // 빈 배열이 오면 LoRA bypass.
-      loras: Array.isArray(req.body?.loras) ? req.body.loras : undefined,
       saveMaskedImages: req.body?.saveMaskedImages !== false,
+      seedreamPrompt:
+        typeof req.body?.seedreamPrompt === 'string'
+          ? req.body.seedreamPrompt
+          : undefined,
+      seedreamPromptPrefix:
+        typeof req.body?.seedreamPromptPrefix === 'string'
+          ? req.body.seedreamPromptPrefix
+          : undefined,
+      seedreamPromptSuffix:
+        typeof req.body?.seedreamPromptSuffix === 'string'
+          ? req.body.seedreamPromptSuffix
+          : undefined,
+      seedreamSize:
+        typeof req.body?.seedreamSize === 'string'
+          ? req.body.seedreamSize
+          : undefined,
+      seedreamWatermark:
+        typeof req.body?.seedreamWatermark === 'boolean'
+          ? req.body.seedreamWatermark
+          : undefined,
     })
     faceSwapBatchService.startJob(job.id)
     res.json({ success: true, jobId: job.id, job })
@@ -765,8 +1146,9 @@ liveherRouter.get('/face-swap-batch/jobs', (_req, res) => {
   res.json({ success: true, jobs: faceSwapBatchService.getAllJobs() })
 })
 
+/** Comfy + Moody V2 단일 실행 (레거시). 배치는 SeeDream `face-swap-batch`. */
 liveherRouter.post(
-  '/faceswap/run',
+  '/faceswap/legacy/run',
   upload.single('image'),
   async (req, res) => {
     try {
@@ -866,7 +1248,7 @@ liveherRouter.post(
         const prev = String(
           prefixNode.inputs.value ?? prefixNode.inputs.text ?? '',
         )
-        // 순서: DEFAULT_FACE_SWAP_PREFIX → characterPrefix → extraPrefix → prev.
+        // 순서: DEFAULT → characterPrefix → extraPrefix → prev.workflow.
         const parts = [
           DEFAULT_FACE_SWAP_PREFIX,
           characterPrefix,

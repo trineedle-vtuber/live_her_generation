@@ -6,20 +6,29 @@ import WorkspaceFolderPanel from './components/WorkspaceFolderPanel'
 import WorkspaceSelector from './components/WorkspaceSelector'
 import { useWorkspace } from './context/WorkspaceContext'
 import AdultVideoBatchPanel from './liveher/AdultVideoBatchPanel'
+import LiveHerGptImage2Panel from './liveher/LiveHerGptImage2Panel'
 import {
   LiveHerAdultRefPanel,
   LiveHerFaceSwapPanel,
   LiveHerSeedreamPanel,
   LiveHerZitBasePanel,
 } from './liveher/LiveHerPanels'
+import { FACE_SWAP_SEEDREAM_PROMPT_DEFAULT } from './liveher/faceSwapDefaults'
 import { saveFolderForPanel } from './liveher/outputLayout'
 import type { CharacterPreset, LiveHerPresetFields } from './types/characterPreset'
+import GeneralVideoAutomationPanel from './liveher/GeneralVideoAutomationPanel'
+import LiveHerSeedream45Panel from './liveher/LiveHerSeedream45Panel'
+import Wan26ImagePanel from './liveher/Wan26ImagePanel'
 
 type Tab =
   | 'zitBase'
   | 'seedream'
+  | 'seedream45'
+  | 'gptImage2'
+  | 'wan26Image'
   | 'adultRef'
   | 'faceSwap'
+  | 'generalVideoAuto'
   | 'adultVideoBatch'
   | 'edit'
   | 'video'
@@ -34,6 +43,9 @@ function emptyPresetFields(): LiveHerPresetFields {
     // 기본은 `undefined` (= 워크플로우 기본 LoRA 사용). 프리셋에서 LoRA 를
     // 명시적으로 저장한 경우에만 배열이 채워진다.
     faceSwapLoras: undefined,
+    faceSwapSeedreamPrompt: FACE_SWAP_SEEDREAM_PROMPT_DEFAULT,
+    faceSwapSeedreamPromptPrefix: '',
+    faceSwapSeedreamPromptSuffix: '',
     outputFolder: '',
     autoSaveToFolder: true,
   }
@@ -80,6 +92,10 @@ export default function App() {
       adultPoseExtra: preset.adultPoseExtra ?? '',
       faceSwapExtraPrefix: preset.faceSwapExtraPrefix ?? '',
       faceSwapLoras: preset.faceSwapLoras,
+      faceSwapSeedreamPrompt:
+        preset.faceSwapSeedreamPrompt ?? FACE_SWAP_SEEDREAM_PROMPT_DEFAULT,
+      faceSwapSeedreamPromptPrefix: preset.faceSwapSeedreamPromptPrefix ?? '',
+      faceSwapSeedreamPromptSuffix: preset.faceSwapSeedreamPromptSuffix ?? '',
       outputFolder: preset.outputFolder ?? '',
       autoSaveToFolder: preset.autoSaveToFolder ?? true,
     })
@@ -100,7 +116,8 @@ export default function App() {
         | 'faceSwap'
         | 'qwenEdit'
         | 'video'
-        | 'adultVideoBatch',
+        | 'adultVideoBatch'
+        | 'generalVideoAuto',
     ) => saveFolderForPanel(workspace.paths, panel, saveFallback),
     [workspace.paths, saveFallback],
   )
@@ -108,10 +125,10 @@ export default function App() {
   return (
     <div className="app">
       <header className="header">
-        <h1>LiveHer · 파이프라인 · ZIT · SeeDream · Comfy · MuleRouter</h1>
+        <h1>LiveHer · 파이프라인 · ZIT · SeeDream · GPT Image · Comfy · MuleRouter</h1>
         <p className="sub">
-          기반 이미지 / 데이터셋(SeeDream) / 성인 레퍼런스(ZIT) / 페이스 스왑(Comfy Moody 인페인트). 레거시 탭:
-          Qwen 편집 · Wan I2V · Wan 2.6 I2I · Grok.
+          기반 이미지 / 데이터셋(SeeDream) / SeeDream 4.5 / GPT Image 2(OpenAI) / Wan 2.6 I2I(MuleRouter) / 성인
+          레퍼런스(ZIT) / 페이스 스왑(SeeDream·마스크). 레거시 탭: Qwen 편집 · Wan I2V · Grok.
         </p>
         <WorkspaceSelector
           autoSave={presetFields.autoSaveToFolder ?? true}
@@ -142,6 +159,27 @@ export default function App() {
           </button>
           <button
             type="button"
+            className={tab === 'seedream45' ? 'active' : ''}
+            onClick={() => setTab('seedream45')}
+          >
+            SeeDream 4.5
+          </button>
+          <button
+            type="button"
+            className={tab === 'gptImage2' ? 'active' : ''}
+            onClick={() => setTab('gptImage2')}
+          >
+            GPT Image
+          </button>
+          <button
+            type="button"
+            className={tab === 'wan26Image' ? 'active' : ''}
+            onClick={() => setTab('wan26Image')}
+          >
+            Wan 2.6 I2I
+          </button>
+          <button
+            type="button"
             className={tab === 'adultRef' ? 'active' : ''}
             onClick={() => setTab('adultRef')}
           >
@@ -153,6 +191,13 @@ export default function App() {
             onClick={() => setTab('faceSwap')}
           >
             Face Swap
+          </button>
+          <button
+            type="button"
+            className={tab === 'generalVideoAuto' ? 'active' : ''}
+            onClick={() => setTab('generalVideoAuto')}
+          >
+            일반 영상 자동화
           </button>
           <button
             type="button"
@@ -198,6 +243,12 @@ export default function App() {
             patchPreset={patchPreset}
             saveFolderBase={sf('dataset')}
           />
+        ) : tab === 'seedream45' ? (
+          <LiveHerSeedream45Panel saveFolderBase={sf('zitBase')} />
+        ) : tab === 'gptImage2' ? (
+          <LiveHerGptImage2Panel />
+        ) : tab === 'wan26Image' ? (
+          <Wan26ImagePanel />
         ) : tab === 'adultRef' ? (
           <LiveHerAdultRefPanel
             presetFields={presetFields}
@@ -207,8 +258,9 @@ export default function App() {
           <LiveHerFaceSwapPanel
             presetFields={presetFields}
             patchPreset={patchPreset}
-            saveFolderBase={sf('faceSwap')}
           />
+        ) : tab === 'generalVideoAuto' ? (
+          <GeneralVideoAutomationPanel presetFields={presetFields} />
         ) : tab === 'adultVideoBatch' ? (
           <AdultVideoBatchPanel presetFields={presetFields} />
         ) : tab === 'edit' ? (

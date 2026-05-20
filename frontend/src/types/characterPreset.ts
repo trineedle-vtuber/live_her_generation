@@ -29,6 +29,12 @@ export interface CharacterPreset {
    *  - `[]` 빈 배열: LoRA 완전 bypass (model/clip 그대로 통과).
    */
   faceSwapLoras?: FaceSwapLoraEntry[]
+  /** Face Swap SeeDream 본문. 비우면 서버 기본 문장. */
+  faceSwapSeedreamPrompt?: string
+  /** SeeDream `prompt` 접두 (본문 앞, 빈 줄로 구분). */
+  faceSwapSeedreamPromptPrefix?: string
+  /** SeeDream `prompt` 접미 (본문 뒤). */
+  faceSwapSeedreamPromptSuffix?: string
   /** 로컬 출력·로그 저장 기준 경로 (보통 PROJECT_DRIVE_ROOT / Google Drive 동기화 루트). */
   outputFolder?: string
   /** 생성된 이미지/영상 URL을 outputFolder 로 자동 다운로드해 저장. (auto-comfy 와 동일 패턴) */

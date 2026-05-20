@@ -1,0 +1,17 @@
+{
+  "characterPrefix": "Jinah, A young Korean woman with long dark brown hair styled in soft natural waves, featuring a deep side part and airy face-framing layers that gently fall along the cheeks and jawline. She has delicate feminine facial features, fair smooth skin, and an elegant clean visual with a soft natural appearance. She has small breast, slender body.",
+  "seedreamExtraPrefix": "",
+  "adultPoseExtra": "",
+  "faceSwapExtraPrefix": "韩风冷色调网红美白滤镜，日本萝莉脸，极致冷白皮，白嫩幼，overexposure，通体雪白，细腻毛孔与真实绒毛清晰可见。高清现实主义风格，细节丰富，动态光影，8K超清。",
+  "faceSwapLoras": [
+    {
+      "on": true,
+      "lora": "ZI-Jinah.safetensors",
+      "strength": 0.8
+    }
+  ],
+  "outputFolder": "",
+  "autoSaveToFolder": true,
+  "name": "LiveHer 03 Test 유진아 spot 1",
+  "updatedAt": "2026-05-13T03:58:29.912Z"
+}

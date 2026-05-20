@@ -1,10 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type {
-  FaceSwapLoraEntry,
-  LiveHerPresetFields,
-} from '../types/characterPreset'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { LiveHerPresetFields } from '../types/characterPreset'
 import { liveherClient } from '../api/liveherClient'
-import { comfyClient, type ComfyInstanceInfo } from '../api/comfyClient'
 import {
   adultRefBatchClient,
   type AdultRefBatchJob,
@@ -16,6 +12,8 @@ import {
   type FaceSwapBatchJob,
 } from '../api/faceSwapBatchClient'
 import { useWorkspace } from '../context/WorkspaceContext'
+import { FACE_SWAP_SEEDREAM_PROMPT_DEFAULT } from './faceSwapDefaults'
+import { datasetAngleKeyToSubfolder } from './datasetAngleSubfolder'
 import { timestampSlug, useAutoSave } from './useAutoSave'
 import { AutoSaveBanner, SavedList } from './SaveStatus'
 
@@ -479,15 +477,20 @@ export function LiveHerSeedreamPanel({
 
       if (autoSave.active) {
         const ts = timestampSlug()
-        const items: Array<{ url: string; defaultBase: string }> = []
+        const items: Array<{
+          url: string
+          subfolder: string
+          defaultBase: string
+        }> = []
         for (const r of list) {
           if (!r.ok) continue
           const angleSafe = r.angle.replace(/[\\/]/g, '_')
+          const subfolder = datasetAngleKeyToSubfolder(r.angle)
           const urls = r.imageUrls ?? []
           urls.forEach((url, idx) => {
             items.push({
               url,
-              // 로라 제작용 이미지셋 루트에만 저장 (각도별 하위 폴더 없음).
+              subfolder,
               defaultBase: `${angleSafe}-${ts}-${idx + 1}`,
             })
           })
@@ -504,14 +507,20 @@ export function LiveHerSeedreamPanel({
   async function saveAllResults() {
     if (results.length === 0) return
     const ts = timestampSlug()
-    const items: Array<{ url: string; defaultBase: string }> = []
+    const items: Array<{
+      url: string
+      subfolder: string
+      defaultBase: string
+    }> = []
     for (const r of results) {
       if (!r.ok) continue
       const angleSafe = r.angle.replace(/[\\/]/g, '_')
+      const subfolder = datasetAngleKeyToSubfolder(r.angle)
       const urls = r.imageUrls ?? []
       urls.forEach((url, idx) => {
         items.push({
           url,
+          subfolder,
           defaultBase: `${angleSafe}-${ts}-${idx + 1}`,
         })
       })
@@ -601,7 +610,7 @@ export function LiveHerSeedreamPanel({
         active={autoSave.active}
         busy={autoSave.busy}
         folderDisplay={saveFolderBase}
-        extraHint="같은 폴더에 평면 저장 · 각도는 파일명 접두에 포함"
+        extraHint="로라 제작용 이미지셋 아래 front / side / back 폴더에 각도에 맞게 저장"
       />
       {error && <p className="err">{error}</p>}
       {results.length > 0 && (
@@ -1075,385 +1084,25 @@ export function LiveHerAdultRefPanel({
   )
 }
 
-function useBrushMask(
-  baseNaturalSize: { w: number; h: number } | null,
-  brushSize: number,
-) {
-  const maskRef = useRef<HTMLCanvasElement | null>(null)
-  const drawing = useRef(false)
-
-  const paintAt = useCallback(
-    (clientX: number, clientY: number, rect: DOMRect) => {
-      const canvas = maskRef.current
-      if (!canvas || !baseNaturalSize) return
-      const sx = canvas.width / rect.width
-      const sy = canvas.height / rect.height
-      const x = (clientX - rect.left) * sx
-      const y = (clientY - rect.top) * sy
-      const ctx = canvas.getContext('2d')
-      if (!ctx) return
-      ctx.strokeStyle = '#fff'
-      ctx.lineWidth = brushSize * Math.max(sx, sy)
-      ctx.lineCap = 'round'
-      ctx.lineJoin = 'round'
-      ctx.globalCompositeOperation = 'source-over'
-      ctx.beginPath()
-      ctx.moveTo(x, y)
-      ctx.lineTo(x, y)
-      ctx.stroke()
-    },
-    [baseNaturalSize, brushSize],
-  )
-
-  const clearMask = useCallback(() => {
-    const canvas = maskRef.current
-    if (!canvas || !baseNaturalSize) return
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
-    ctx.fillStyle = '#000'
-    ctx.fillRect(0, 0, canvas.width, canvas.height)
-  }, [baseNaturalSize])
-
-  useEffect(() => {
-    clearMask()
-  }, [baseNaturalSize, clearMask])
-
-  const bindPointerHandlers = useCallback(
-    (wrapper: HTMLDivElement | null) => {
-      if (!wrapper) return
-      const down = (ev: PointerEvent) => {
-        if (!baseNaturalSize) return
-        drawing.current = true
-        wrapper.setPointerCapture(ev.pointerId)
-        const rect = wrapper.getBoundingClientRect()
-        paintAt(ev.clientX, ev.clientY, rect)
-      }
-      const move = (ev: PointerEvent) => {
-        if (!drawing.current || !baseNaturalSize) return
-        const rect = wrapper.getBoundingClientRect()
-        paintAt(ev.clientX, ev.clientY, rect)
-      }
-      const up = (ev: PointerEvent) => {
-        drawing.current = false
-        try {
-          wrapper.releasePointerCapture(ev.pointerId)
-        } catch {
-          /* ignore */
-        }
-      }
-      wrapper.addEventListener('pointerdown', down)
-      wrapper.addEventListener('pointermove', move)
-      wrapper.addEventListener('pointerup', up)
-      wrapper.addEventListener('pointerleave', up)
-      return () => {
-        wrapper.removeEventListener('pointerdown', down)
-        wrapper.removeEventListener('pointermove', move)
-        wrapper.removeEventListener('pointerup', up)
-        wrapper.removeEventListener('pointerleave', up)
-      }
-    },
-    [baseNaturalSize, paintAt],
-  )
-
-  return { maskRef, clearMask, bindPointerHandlers }
-}
-
-async function buildInpaintPngBlob(
-  base: HTMLImageElement,
-  maskCanvas: HTMLCanvasElement,
-): Promise<Blob> {
-  const w = base.naturalWidth
-  const h = base.naturalHeight
-  const out = document.createElement('canvas')
-  out.width = w
-  out.height = h
-  const ctx = out.getContext('2d')
-  if (!ctx) throw new Error('canvas 2d unsupported')
-  ctx.drawImage(base, 0, 0)
-  const rgb = ctx.getImageData(0, 0, w, h)
-
-  const scaledMask = document.createElement('canvas')
-  scaledMask.width = w
-  scaledMask.height = h
-  const mctx = scaledMask.getContext('2d')
-  if (!mctx) throw new Error('canvas 2d unsupported')
-  mctx.drawImage(maskCanvas, 0, 0, maskCanvas.width, maskCanvas.height, 0, 0, w, h)
-  const ma = mctx.getImageData(0, 0, w, h)
-
-  for (let i = 0; i < rgb.data.length; i += 4) {
-    rgb.data[i + 3] = ma.data[i]
-  }
-  ctx.putImageData(rgb, 0, 0)
-
-  const blob = await new Promise<Blob | null>((resolve) =>
-    out.toBlob((b) => resolve(b), 'image/png'),
-  )
-  if (!blob) throw new Error('PNG 인코딩 실패')
-  return blob
-}
-
-type FaceSwapMode = 'manual' | 'auto-single' | 'batch'
 const FACESWAP_BATCH_POLL_MS = 2000
 
 /**
- * Face Swap 의 Power Lora Loader (노드 446) 슬롯 편집 UI.
+ * Face Swap — 폴더 배치: `face_mask.py` + SeeDream 4.5 (이중 이미지).
+ * 입력 포즈 트리(`<input>/<pose>/`) 또는 평면(`<input>/`) 자동 감지.
  *
- *  - `loras === undefined` → "워크플로우 기본 LoRA" 모드. 섹션은 readonly 안내만
- *    표시하고, 사용자가 *"커스터마이즈"* 를 누르면 빈 배열로 시작.
- *  - `loras === []`        → "LoRA 모두 비활성 (bypass)".
- *  - 배열의 각 항목       → 한 슬롯 (`lora_N`).
- *
- * 변경 사항은 곧장 `presetFields.faceSwapLoras` 로 반영되므로 PresetPicker 의
- * "현재 설정 저장" 으로 그대로 프리셋에 보존된다.
- */
-function FaceSwapLoraEditor({
-  loras,
-  setLoras,
-  loraOptions,
-  loaderError,
-  loaderLoading,
-}: {
-  loras: FaceSwapLoraEntry[] | undefined
-  setLoras: (next: FaceSwapLoraEntry[] | undefined) => void
-  loraOptions: string[]
-  loaderError: string | null
-  loaderLoading: boolean
-}) {
-  const isCustom = loras !== undefined
-  const items: FaceSwapLoraEntry[] = isCustom ? loras! : []
-
-  function addRow() {
-    const next = [...items, { on: true, lora: '', strength: 0.8 } as FaceSwapLoraEntry]
-    setLoras(next)
-  }
-  function removeAt(idx: number) {
-    setLoras(items.filter((_, i) => i !== idx))
-  }
-  function patchAt(idx: number, p: Partial<FaceSwapLoraEntry>) {
-    setLoras(items.map((it, i) => (i === idx ? { ...it, ...p } : it)))
-  }
-
-  return (
-    <fieldset
-      className="field"
-      style={{
-        border: '1px solid #2a2f3a',
-        borderRadius: 6,
-        padding: '0.6rem',
-        gap: '0.4rem',
-      }}
-    >
-      <legend style={{ padding: '0 0.4rem' }}>
-        LoRA <span className="hint">(노드 446 / Power Lora Loader)</span>
-      </legend>
-
-      {!isCustom ? (
-        <div className="meta" style={{ display: 'grid', gap: 4 }}>
-          <div>
-            현재: <strong>워크플로우 기본 LoRA 사용</strong>
-            <span className="hint" style={{ marginLeft: '0.4rem' }}>
-              (V2 JSON 의 <code>Instagram Influencer.safetensors @ 0.8</code> 가 그대로 적용됩니다.)
-            </span>
-          </div>
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <button type="button" onClick={() => setLoras([])}>
-              커스터마이즈 (LoRA 끄고 시작)
-            </button>
-            <button type="button" onClick={addRow}>
-              + LoRA 추가하며 커스터마이즈 시작
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div style={{ display: 'grid', gap: '0.4rem' }}>
-          {items.length === 0 ? (
-            <div className="meta">
-              <em>현재: LoRA 모두 비활성 (bypass)</em>
-            </div>
-          ) : (
-            items.map((it, idx) => (
-              <div
-                key={idx}
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'auto 1fr 90px auto',
-                  alignItems: 'center',
-                  gap: '0.4rem',
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={it.on !== false}
-                  title="이 슬롯을 워크플로우에서 활성화"
-                  onChange={(e) => patchAt(idx, { on: e.target.checked })}
-                />
-                <select
-                  value={it.lora}
-                  onChange={(e) => patchAt(idx, { lora: e.target.value })}
-                >
-                  <option value="">— LoRA 파일 선택 —</option>
-                  {/* 현재 값이 옵션 목록에 없을 수도 있어서 (인스턴스 변경 직후 등)
-                      별도 항목으로 보존. */}
-                  {it.lora && !loraOptions.includes(it.lora) && (
-                    <option value={it.lora}>{it.lora} (현재 인스턴스에 없음)</option>
-                  )}
-                  {loraOptions.map((name) => (
-                    <option key={name} value={name}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="number"
-                  step="0.05"
-                  value={Number.isFinite(it.strength) ? it.strength : 0.8}
-                  onChange={(e) =>
-                    patchAt(idx, { strength: Number(e.target.value) })
-                  }
-                  title="strength"
-                />
-                <button type="button" onClick={() => removeAt(idx)}>
-                  제거
-                </button>
-              </div>
-            ))
-          )}
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <button type="button" onClick={addRow}>
-              + LoRA
-            </button>
-            <button
-              type="button"
-              onClick={() => setLoras(undefined)}
-              title="이 프리셋에서는 LoRA 를 따로 지정하지 않고 워크플로우 기본을 그대로 사용"
-            >
-              기본값으로 복원 (= undefined)
-            </button>
-          </div>
-          {loraOptions.length === 0 && !loaderLoading && (
-            <div className="meta">
-              <em>
-                선택한 Comfy 인스턴스에서 LoRA 목록을 가져올 수 없습니다.
-                {loaderError ? ` (${loaderError})` : ''} 인스턴스 연결 후 다시 시도하세요.
-              </em>
-            </div>
-          )}
-          {loaderLoading && (
-            <div className="meta">
-              <em>LoRA 목록 로딩 중…</em>
-            </div>
-          )}
-        </div>
-      )}
-    </fieldset>
-  )
-}
-
-/**
- * Face Swap 패널 — 3 가지 모드.
- *
- *   1. **manual**       : 기존 흐름 (브러시로 직접 마스킹)
- *   2. **auto-single**  : 한 장 업로드 → `face_mask.py` 가 RGBA(얼굴 alpha=0) 생성
- *                         → 사용자 확인 → 그대로 V2 워크플로우 실행
- *   3. **batch**        : 폴더 자동 — 입력 폴더의 모든 이미지에 자동 face-mask + V2.
- *                         포즈 트리(`<input>/<pose>/*.png`) 도 평면(`<input>/*.png`) 도 자동 감지
- *
- * 백엔드:
- *   - `/api/liveher/face-mask/preview`        (auto-single 미리보기)
- *   - `/api/liveher/faceswap/run`             (manual / auto-single 단일 실행)
- *   - `/api/liveher/face-swap-batch/{...}`    (batch)
+ * 백엔드: `/api/liveher/face-swap-batch/*`
  */
 export function LiveHerFaceSwapPanel({
   presetFields,
   patchPreset,
-  saveFolderBase,
 }: {
   presetFields: LiveHerPresetFields
   patchPreset: PatchPreset
-  saveFolderBase: string
 }) {
   const { paths } = useWorkspace()
 
-  const [mode, setMode] = useState<FaceSwapMode>('manual')
-
-  // ── shared (Comfy 인스턴스 / autoStopPod / extraPrefix / seed) ───────────────
-  const [instances, setInstances] = useState<ComfyInstanceInfo[]>([])
-  const [instanceId, setInstanceId] = useState<string>('')
-  const [autoStopPod, setAutoStopPod] = useState(false)
-  const [seed, setSeed] = useState('')
   const [error, setError] = useState<string | null>(null)
 
-  useEffect(() => {
-    let cancelled = false
-    void (async () => {
-      try {
-        const list = await comfyClient.getInstances()
-        if (cancelled) return
-        setInstances(list)
-        if (list.length > 0) setInstanceId((prev) => prev || list[0].id)
-      } catch {
-        /* ignore — single-instance fallback */
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [])
-  const selectedInstance = instances.find((i) => i.id === instanceId) ?? null
-  const podStopAvailable = Boolean(selectedInstance?.podId)
-
-  // ── LoRA 선택 (Power Lora Loader 노드 446 패치) ──────────────────────────────
-  // - presetFields.faceSwapLoras 가 undefined 면 워크플로우 기본 LoRA 그대로 사용.
-  // - 사용자가 행을 추가/수정한 순간부터 배열로 바뀌어 백엔드로 전송됨.
-  const presetLoras = presetFields.faceSwapLoras
-  const loras: FaceSwapLoraEntry[] | undefined = presetLoras
-  const setLoras = useCallback(
-    (next: FaceSwapLoraEntry[] | undefined) => {
-      patchPreset({ faceSwapLoras: next })
-    },
-    [patchPreset],
-  )
-
-  const [loraOptions, setLoraOptions] = useState<string[]>([])
-  const [loraOptionsError, setLoraOptionsError] = useState<string | null>(null)
-  const [loraOptionsLoading, setLoraOptionsLoading] = useState(false)
-  useEffect(() => {
-    let cancelled = false
-    void (async () => {
-      setLoraOptionsLoading(true)
-      setLoraOptionsError(null)
-      try {
-        const list = await comfyClient.getLoras(instanceId || undefined)
-        if (!cancelled) setLoraOptions(list)
-      } catch (e) {
-        if (!cancelled)
-          setLoraOptionsError(e instanceof Error ? e.message : 'failed')
-      } finally {
-        if (!cancelled) setLoraOptionsLoading(false)
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [instanceId])
-
-  // 백엔드로 보낼 때 사용할 정규화된 배열. presetLoras 가 undefined 면 그대로
-  // undefined (= 워크플로우 기본 유지).
-  const normalizedLoras = useMemo<FaceSwapLoraEntry[] | undefined>(() => {
-    if (presetLoras === undefined) return undefined
-    return presetLoras
-      .filter((l) => typeof l.lora === 'string' && l.lora.trim() !== '')
-      .map((l) => ({
-        on: l.on !== false,
-        lora: l.lora.trim(),
-        strength:
-          typeof l.strength === 'number' && Number.isFinite(l.strength)
-            ? l.strength
-            : 1.0,
-      }))
-  }, [presetLoras])
-
-  // ── face-mask backend availability (gates auto-single & batch buttons) ─────
   const [fmAvail, setFmAvail] = useState<FaceMaskAvailability | null>(null)
   useEffect(() => {
     let cancelled = false
@@ -1475,164 +1124,9 @@ export function LiveHerFaceSwapPanel({
     }
   }, [])
 
-  // ── manual + auto-single 공통 (단일 이미지 작업 흐름) ───────────────────────
-  const [baseSrc, setBaseSrc] = useState<string | null>(null)
-  const baseImgRef = useRef<HTMLImageElement | null>(null)
-  const wrapRef = useRef<HTMLDivElement | null>(null)
-  const [natural, setNatural] = useState<{ w: number; h: number } | null>(null)
-  const [brushSize, setBrushSize] = useState(28)
-  const [loading, setLoading] = useState(false)
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null)
-  const [savedPath, setSavedPath] = useState<string | null>(null)
-  const [saveError, setSaveError] = useState<string | null>(null)
-  const autoSave = useAutoSave(saveFolderBase, presetFields.autoSaveToFolder ?? true)
-  const { maskRef, clearMask, bindPointerHandlers } = useBrushMask(natural, brushSize)
-
-  // auto-single 전용 — face-mask 결과 RGBA blob (그대로 V2 로 보냄).
-  const [autoMaskedBlob, setAutoMaskedBlob] = useState<Blob | null>(null)
-  const [autoMaskedUrl, setAutoMaskedUrl] = useState<string | null>(null)
-  const [autoFaceMissed, setAutoFaceMissed] = useState(false)
-  const [autoSoft, setAutoSoft] = useState(false)
-  const [autoMaskBusy, setAutoMaskBusy] = useState(false)
-  const [pendingFile, setPendingFile] = useState<File | null>(null)
-  // revoke object URLs on cleanup
-  useEffect(() => {
-    return () => {
-      if (autoMaskedUrl) URL.revokeObjectURL(autoMaskedUrl)
-    }
-  }, [autoMaskedUrl])
-
-  useEffect(() => {
-    const el = wrapRef.current
-    if (!el || mode !== 'manual') return
-    return bindPointerHandlers(el)
-  }, [bindPointerHandlers, mode])
-
-  function resetSingleState() {
-    setBaseSrc(null)
-    setNatural(null)
-    setPreviewUrl(null)
-    setError(null)
-    setSavedPath(null)
-    setSaveError(null)
-    if (autoMaskedUrl) URL.revokeObjectURL(autoMaskedUrl)
-    setAutoMaskedBlob(null)
-    setAutoMaskedUrl(null)
-    setAutoFaceMissed(false)
-    setPendingFile(null)
-  }
-
-  function onPickFile(f: File | null) {
-    resetSingleState()
-    if (!f) return
-    setPendingFile(f)
-    setBaseSrc(URL.createObjectURL(f))
-  }
-
-  function onImgLoad() {
-    const img = baseImgRef.current
-    if (!img) return
-    setNatural({ w: img.naturalWidth, h: img.naturalHeight })
-  }
-
-  async function runAutoMaskPreview() {
-    if (!pendingFile) {
-      setError('이미지를 먼저 선택하세요.')
-      return
-    }
-    setError(null)
-    setAutoMaskBusy(true)
-    try {
-      const result = await faceMaskClient.preview(pendingFile, autoSoft)
-      if (autoMaskedUrl) URL.revokeObjectURL(autoMaskedUrl)
-      setAutoMaskedBlob(result.blob)
-      setAutoMaskedUrl(result.objectUrl)
-      setAutoFaceMissed(result.faceMissed)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'face-mask 실패')
-    } finally {
-      setAutoMaskBusy(false)
-    }
-  }
-
-  async function runSwap(blobOverride?: Blob) {
-    setError(null)
-    setPreviewUrl(null)
-    setSavedPath(null)
-    setSaveError(null)
-    setLoading(true)
-    try {
-      let blob: Blob
-      if (blobOverride) {
-        blob = blobOverride
-      } else {
-        const img = baseImgRef.current
-        const maskCanvas = maskRef.current
-        if (!img || !maskCanvas || !natural)
-          throw new Error('이미지를 불러오고 마스크를 칠하세요')
-        blob = await buildInpaintPngBlob(img, maskCanvas)
-      }
-
-      const fd = new FormData()
-      fd.append('image', blob, 'liveher_inpaint.png')
-      if (presetFields.characterPrefix?.trim())
-        fd.append('characterPrefix', presetFields.characterPrefix.trim())
-      if (presetFields.faceSwapExtraPrefix?.trim())
-        fd.append('extraPrefix', presetFields.faceSwapExtraPrefix.trim())
-      if (seed.trim() !== '') fd.append('seed', seed.trim())
-      if (instanceId) fd.append('instanceId', instanceId)
-      if (autoStopPod && podStopAvailable) fd.append('autoStopPod', 'true')
-      if (autoSave.active && saveFolderBase.trim())
-        fd.append('outputFolder', saveFolderBase.trim())
-      // multipart 라 JSON.stringify 로 보내고 라우트에서 다시 파싱.
-      if (normalizedLoras !== undefined)
-        fd.append('loras', JSON.stringify(normalizedLoras))
-
-      const res = await fetch('/api/liveher/faceswap/run', {
-        method: 'POST',
-        body: fd,
-      })
-      const data = (await res.json()) as {
-        error?: string
-        previewUrl?: string
-        warning?: string
-        savedPath?: string
-        saveError?: string
-      }
-      if (!res.ok) throw new Error(data.error ?? res.statusText)
-      if (data.previewUrl) setPreviewUrl(data.previewUrl)
-      if (data.warning) setError(data.warning)
-      if (data.savedPath) setSavedPath(data.savedPath)
-      if (data.saveError) setSaveError(data.saveError)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : '실패')
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  async function saveCurrentPreview() {
-    if (!previewUrl) return
-    if (!saveFolderBase.trim()) {
-      setSaveError('저장 폴더가 없습니다. 작업 공간을 선택하세요.')
-      return
-    }
-    const absUrl =
-      typeof window !== 'undefined'
-        ? new URL(previewUrl, window.location.origin).toString()
-        : previewUrl
-    const ts = timestampSlug()
-    const rec = await autoSave.saveOne({
-      url: absUrl,
-      defaultBase: `faceswap-${ts}`,
-    })
-    if (rec.path) setSavedPath(rec.path)
-    if (rec.error) setSaveError(rec.error)
-  }
-
   // ── batch 모드 상태 ────────────────────────────────────────────────────────
   // workspace paths defaults: input = adultRefImages (성인 레퍼런스 결과),
-  // output = imageAdult/FaceSwap (다음 단계 영상화에서 사용).
+  // output = imageAdult 루트 (성인용 이미지; 다음 단계 영상 배치 입력과 동일).
   // useState lazy init 으로 마운트 시 paths 가 이미 있으면 즉시 채우고, 이후
   // workspace 가 갈리면 previous-prop 비교로 1회만 prefill (사용자가 직접
   // 수정한 값은 보존).
@@ -1640,9 +1134,10 @@ export function LiveHerFaceSwapPanel({
     () => paths?.adultRefImages ?? '',
   )
   const [batchOutputDir, setBatchOutputDir] = useState<string>(() =>
-    paths
-      ? `${paths.imageAdult.replace(/[\\/]+$/, '')}/FaceSwap`
-      : '',
+    paths ? paths.imageAdult.replace(/[\\/]+$/, '') : '',
+  )
+  const [loraDatasetDir, setLoraDatasetDir] = useState<string>(
+    () => paths?.loraDataset ?? '',
   )
   const [prevPaths, setPrevPaths] = useState(paths)
   if (paths !== prevPaths) {
@@ -1650,14 +1145,14 @@ export function LiveHerFaceSwapPanel({
     if (paths) {
       setBatchInputDir((prev) => prev || paths.adultRefImages)
       setBatchOutputDir(
-        (prev) =>
-          prev || `${paths.imageAdult.replace(/[\\/]+$/, '')}/FaceSwap`,
+        (prev) => prev || paths.imageAdult.replace(/[\\/]+$/, ''),
       )
+      setLoraDatasetDir((prev) => prev || paths.loraDataset)
     }
   }
   const [batchSoft, setBatchSoft] = useState(false)
   const [chunkSize, setChunkSize] = useState(8)
-  const [seedsPerImage, setSeedsPerImage] = useState(1)
+  const [seedsPerImage, setSeedsPerImage] = useState(3)
   const [saveMaskedImages, setSaveMaskedImages] = useState(true)
   const [batchJob, setBatchJob] = useState<FaceSwapBatchJob | null>(null)
   const [batchBusy, setBatchBusy] = useState(false)
@@ -1690,21 +1185,29 @@ export function LiveHerFaceSwapPanel({
       setError('입력/출력 폴더를 입력하세요')
       return
     }
+    if (!loraDatasetDir.trim()) {
+      setError('로라 제작용 이미지셋(루트) 폴더 경로를 입력하세요')
+      return
+    }
     setBatchBusy(true)
     try {
       const job = await faceSwapBatchClient.start({
         inputDir: batchInputDir.trim(),
         outputDir: batchOutputDir.trim(),
-        characterPrefix: presetFields.characterPrefix?.trim() ?? '',
-        extraPrefix: presetFields.faceSwapExtraPrefix?.trim() ?? '',
-        seed: seed.trim() !== '' && Number.isFinite(Number(seed)) ? Number(seed) : null,
+        loraDatasetDir: loraDatasetDir.trim(),
         soft: batchSoft,
-        instanceId: instanceId || null,
-        autoStopPod: autoStopPod && podStopAvailable,
         chunkSize,
         seedsPerImage,
-        loras: normalizedLoras,
         saveMaskedImages,
+        seedreamPrompt: (() => {
+          const core =
+            presetFields.faceSwapSeedreamPrompt ??
+            FACE_SWAP_SEEDREAM_PROMPT_DEFAULT
+          const t = core.trim()
+          return t.length > 0 ? t : undefined
+        })(),
+        seedreamPromptPrefix: presetFields.faceSwapSeedreamPromptPrefix ?? '',
+        seedreamPromptSuffix: presetFields.faceSwapSeedreamPromptSuffix ?? '',
       })
       setBatchJob(job)
     } catch (e) {
@@ -1752,465 +1255,266 @@ export function LiveHerFaceSwapPanel({
   return (
     <section className="panel">
       <p className="sub panel-intro">
-        Moody V2 인페인트 워크플로우(API JSON) + <code>facemask/face_mask.py</code>(YOLOv8+SAM)
-        를 결합한 Face Swap. 모드를 선택해주세요. RunPod 프록시 URL을 헤더 패널에 등록하면 작업 후 Pod 자동 종료가 가능합니다.
+        SeeDream 4.5 이중 이미지(로라 제작용 참조 + 마스크 RGBA) +{' '}
+        <code>facemask/face_mask.py</code>(YOLOv8+SAM) 폴더 배치 Face Swap.
+        레거시 Comfy Moody 단일 실행은 API <code>/api/liveher/faceswap/legacy/run</code>.
+        Face Swap 전용 생성 옵션: SeeDream-4-5 <code>size=3040x5504</code>(4K 9:16),{' '}
+        <code>watermark=false</code>.
       </p>
 
-      <div
-        className="field"
-        style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}
-      >
-        <span style={{ marginRight: '0.4rem' }}>모드:</span>
-        {(
-          [
-            { id: 'manual', label: '수동 브러시' },
-            { id: 'auto-single', label: '단일 자동 (face-mask)' },
-            { id: 'batch', label: '폴더 배치 (face-mask + V2)' },
-          ] as { id: FaceSwapMode; label: string }[]
-        ).map((opt) => (
-          <label
-            key={opt.id}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.3rem',
-              padding: '0.2rem 0.5rem',
-              border: '1px solid #2a2f3a',
-              borderRadius: 6,
-              background: mode === opt.id ? '#1c2030' : '#14171f',
-              cursor: 'pointer',
-            }}
-          >
-            <input
-              type="radio"
-              name="faceswap-mode"
-              value={opt.id}
-              checked={mode === opt.id}
-              onChange={() => setMode(opt.id)}
-            />
-            <span>{opt.label}</span>
-          </label>
-        ))}
-      </div>
-
-      {fmAvail && !fmAvail.available && mode !== 'manual' && (
+      {fmAvail && !fmAvail.available && (
         <p className="err">
           face_mask.py 사용 불가: {fmAvail.reason ?? 'unknown'} · 백엔드의 <code>FACEMASK_PYTHON_BIN</code> 환경 변수와 facemask/ 의존성 설치를 확인하세요.
         </p>
       )}
 
-      {/* ── 공통 입력 ─────────────────────────────────────────────────────── */}
-      {instances.length > 0 && (
-        <label className="field">
-          <span>Comfy 인스턴스</span>
-          <select value={instanceId} onChange={(e) => setInstanceId(e.target.value)}>
-            {instances.map((i) => (
-              <option key={i.id} value={i.id}>
-                {i.name} ({i.id}){i.podId ? ` · pod ${i.podId}` : ''}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      <label
-        className="field"
-        style={{ flexDirection: 'row', alignItems: 'center', gap: '0.4rem' }}
-      >
-        <input
-          type="checkbox"
-          checked={autoStopPod}
-          onChange={(e) => setAutoStopPod(e.target.checked)}
-          disabled={!podStopAvailable}
-        />
-        <span>
-          작업 완료 후 RunPod 자동 종료
-          {!podStopAvailable && (
-            <em style={{ marginLeft: '0.4rem', color: '#9aa4b2' }}>
-              (선택한 인스턴스가 RunPod 프록시 URL이 아니거나 등록 인스턴스 없음)
-            </em>
-          )}
-        </span>
-      </label>
       <label className="field">
-        <span>캐릭터 접두 (프리셋 characterPrefix)</span>
+        <span>SeeDream 접두 (선택)</span>
         <textarea
-          value={presetFields.characterPrefix ?? ''}
-          onChange={(e) => patchPreset({ characterPrefix: e.target.value })}
-          rows={3}
-          placeholder="이 캐릭터의 정체성·외모 묘사. V2 워크플로우 prompt 노드의 가장 앞에 prepend 됩니다."
-        />
-      </label>
-      <label className="field">
-        <span>
-          추가 접두 (프리셋 faceSwapExtraPrefix) — 서버에서{' '}
-          <code>DEFAULT_FACE_SWAP_PREFIX → characterPrefix → 이 라인 → 워크플로우 default</code>{' '}
-          순으로 합침
-        </span>
-        <textarea
-          value={presetFields.faceSwapExtraPrefix ?? ''}
-          onChange={(e) => patchPreset({ faceSwapExtraPrefix: e.target.value })}
+          value={presetFields.faceSwapSeedreamPromptPrefix ?? ''}
+          onChange={(e) =>
+            patchPreset({ faceSwapSeedreamPromptPrefix: e.target.value })
+          }
           rows={2}
+          placeholder="본문 앞에 붙습니다. 여러 줄 가능."
+          disabled={batchLive}
         />
       </label>
       <label className="field">
-        <span>시드 (선택)</span>
-        <input type="text" value={seed} onChange={(e) => setSeed(e.target.value)} />
+        <span>
+          SeeDream 본문 프롬프트{' '}
+          <span className="hint">(기본 영문이 채워져 있으며 프리셋에 저장됩니다)</span>
+        </span>
+        <textarea
+          value={
+            presetFields.faceSwapSeedreamPrompt ??
+            FACE_SWAP_SEEDREAM_PROMPT_DEFAULT
+          }
+          onChange={(e) => patchPreset({ faceSwapSeedreamPrompt: e.target.value })}
+          rows={6}
+          placeholder="필요 시 수정. 전부 지우면 서버 기본 문장으로 대체됩니다."
+          disabled={batchLive}
+        />
+      </label>
+      <label className="field">
+        <span>SeeDream 접미 (선택)</span>
+        <textarea
+          value={presetFields.faceSwapSeedreamPromptSuffix ?? ''}
+          onChange={(e) =>
+            patchPreset({ faceSwapSeedreamPromptSuffix: e.target.value })
+          }
+          rows={2}
+          placeholder="본문 뒤에 붙습니다."
+          disabled={batchLive}
+        />
       </label>
 
-      <FaceSwapLoraEditor
-        loras={loras}
-        setLoras={setLoras}
-        loraOptions={loraOptions}
-        loaderError={loraOptionsError}
-        loaderLoading={loraOptionsLoading}
-      />
+      <label className="field">
+        <span>
+          로라 제작용 이미지셋 루트{' '}
+          <span className="hint">
+            (아래 <code>front</code> / <code>side</code> / <code>back</code> — 포즈마다 여러 장 두면 스왑 시마다 무작위 1장)
+          </span>
+        </span>
+        <input
+          type="text"
+          value={loraDatasetDir}
+          onChange={(e) => setLoraDatasetDir(e.target.value)}
+          placeholder={
+            paths?.loraDataset ?? '예: D:/.../스팟/로라 제작용 이미지셋'
+          }
+          disabled={batchLive}
+        />
+      </label>
 
-      {/* ── 모드별 영역 ───────────────────────────────────────────────────── */}
-      {mode !== 'batch' && (
-        <>
-          <label className="field">
-            <span>베이스 이미지</span>
-            <input
-              type="file"
-              accept="image/*"
-              onChange={(e) => onPickFile(e.target.files?.[0] ?? null)}
-            />
-          </label>
-        </>
-      )}
+      <>
+        <label className="field">
+          <span>입력 폴더 (포즈 트리 또는 평면 자동 감지)</span>
+          <input
+            type="text"
+            value={batchInputDir}
+            onChange={(e) => setBatchInputDir(e.target.value)}
+            placeholder={paths?.adultRefImages ?? '예: D:/.../레퍼런스 성인용 이미지'}
+            disabled={batchLive}
+          />
+        </label>
+        <label className="field">
+          <span>출력 폴더</span>
+          <input
+            type="text"
+            value={batchOutputDir}
+            onChange={(e) => setBatchOutputDir(e.target.value)}
+            placeholder={
+              paths
+                ? paths.imageAdult.replace(/[\\/]+$/, '')
+                : '예: D:/.../성인용 이미지'
+            }
+            disabled={batchLive}
+          />
+        </label>
+        <label
+          className="field"
+          style={{ flexDirection: 'row', alignItems: 'center', gap: '0.4rem' }}
+        >
+          <input
+            type="checkbox"
+            checked={batchSoft}
+            onChange={(e) => setBatchSoft(e.target.checked)}
+            disabled={batchLive}
+          />
+          <span>소프트 마스크</span>
+        </label>
+        <label className="field">
+          <span>face-mask chunk 크기 (1–32) — 한 chunk = python 1회 실행 + SAM 1회 로드</span>
+          <input
+            type="number"
+            min={1}
+            max={32}
+            value={chunkSize}
+            onChange={(e) =>
+              setChunkSize(Math.max(1, Math.min(32, Number(e.target.value) || 1)))
+            }
+            disabled={batchLive}
+          />
+        </label>
+        <label className="field">
+          <span>
+            입력당 출력 수 (1–6) — face-mask 1회 재사용 + SeeDream N회 호출 (API에 시드
+            고정이 없으면 각 호출은 비결정론적일 수 있음).
+          </span>
+          <input
+            type="number"
+            min={1}
+            max={6}
+            value={seedsPerImage}
+            onChange={(e) =>
+              setSeedsPerImage(
+                Math.max(1, Math.min(6, Number(e.target.value) || 1)),
+              )
+            }
+            disabled={batchLive}
+          />
+        </label>
+        <label
+          className="field"
+          style={{ flexDirection: 'row', alignItems: 'center', gap: '0.4rem' }}
+        >
+          <input
+            type="checkbox"
+            checked={saveMaskedImages}
+            onChange={(e) => setSaveMaskedImages(e.target.checked)}
+            disabled={batchLive}
+          />
+          <span>
+            마스킹 PNG 도 저장
+            <span className="hint" style={{ marginLeft: '0.4rem' }}>
+              (<code>{batchOutputDir.trim() || '<출력 폴더>'}/_mask/&lt;그룹&gt;/&lt;파일&gt;__mask.png</code> 에 RGBA 사본.
+              동일 경로에 파일이 있으면 재생성 없이 그대로 사용)
+            </span>
+          </span>
+        </label>
 
-      {mode === 'manual' && baseSrc && natural && (
-        <>
-          <label className="field">
-            <span>브러시 크기</span>
-            <input
-              type="range"
-              min={4}
-              max={120}
-              value={brushSize}
-              onChange={(e) => setBrushSize(Number(e.target.value))}
-            />
-          </label>
-          <div className="mask-toolbar">
-            <button type="button" onClick={() => clearMask()}>
-              마스크 지우기
-            </button>
-          </div>
-          <div
-            ref={wrapRef}
-            className="mask-stage"
-            style={{ position: 'relative', maxWidth: '100%', touchAction: 'none' }}
-          >
-            <img
-              ref={baseImgRef}
-              src={baseSrc}
-              alt="base"
-              onLoad={onImgLoad}
-              className="mask-base-img"
-            />
-            <canvas
-              ref={maskRef}
-              width={natural.w}
-              height={natural.h}
-              className="mask-overlay-canvas"
-            />
-          </div>
-          <p className="hint tiny">
-            흰색으로 칠한 영역이 인페인트(교체) 영역입니다. 출력 알파는 빨 채널 기준입니다.
-          </p>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
           <button
             type="button"
-            disabled={loading || !natural}
-            onClick={() => void runSwap()}
+            disabled={
+              batchBusy ||
+              batchLive ||
+              !batchInputDir.trim() ||
+              !batchOutputDir.trim() ||
+              !loraDatasetDir.trim() ||
+              fmAvail?.available === false
+            }
+            onClick={() => void startBatch()}
           >
-            {loading ? 'Comfy 실행 중…' : 'Face swap 실행'}
+            {batchBusy ? '시작 중…' : '자동화 시작'}
           </button>
-        </>
-      )}
-
-      {mode === 'auto-single' && (
-        <>
-          <label
-            className="field"
-            style={{ flexDirection: 'row', alignItems: 'center', gap: '0.4rem' }}
-          >
-            <input
-              type="checkbox"
-              checked={autoSoft}
-              onChange={(e) => setAutoSoft(e.target.checked)}
-            />
-            <span>소프트 마스크 (경계 부드럽게)</span>
-          </label>
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              disabled={
-                autoMaskBusy ||
-                !pendingFile ||
-                (fmAvail?.available === false)
-              }
-              onClick={() => void runAutoMaskPreview()}
-            >
-              {autoMaskBusy ? 'face-mask 실행 중…' : '1️⃣ 얼굴 자동 마스크 미리보기'}
+          {batchJob?.status === 'running' && (
+            <button type="button" onClick={() => void pauseBatch()}>
+              일시정지
             </button>
-            <button
-              type="button"
-              disabled={loading || !autoMaskedBlob}
-              onClick={() =>
-                void runSwap(autoMaskedBlob ?? undefined)
-              }
-            >
-              {loading ? 'Comfy 실행 중…' : '2️⃣ 그대로 Face Swap'}
-            </button>
-          </div>
-          {autoMaskedUrl && (
-            <figure className="result">
-              <img
-                src={autoMaskedUrl}
-                alt="face-mask preview"
-                style={{
-                  background:
-                    'repeating-conic-gradient(#222 0% 25%, #333 0% 50%) 50% / 16px 16px',
-                  maxWidth: 480,
-                }}
-              />
-              <figcaption>
-                <a href={autoMaskedUrl} target="_blank" rel="noreferrer">
-                  RGBA 미리보기 (얼굴 alpha=0)
-                </a>
-                {autoFaceMissed && (
-                  <span style={{ marginLeft: '0.5rem', color: '#f59e0b' }}>
-                    ⚠ 얼굴이 검출되지 않았습니다 — V2 결과가 의도대로 안 나올 수 있어요.
-                  </span>
-                )}
-              </figcaption>
-            </figure>
           )}
-        </>
-      )}
-
-      {mode === 'batch' && (
-        <>
-          <label className="field">
-            <span>입력 폴더 (포즈 트리 또는 평면 자동 감지)</span>
-            <input
-              type="text"
-              value={batchInputDir}
-              onChange={(e) => setBatchInputDir(e.target.value)}
-              placeholder={paths?.adultRefImages ?? '예: D:/.../레퍼런스 성인용 이미지'}
-              disabled={batchLive}
-            />
-          </label>
-          <label className="field">
-            <span>출력 폴더</span>
-            <input
-              type="text"
-              value={batchOutputDir}
-              onChange={(e) => setBatchOutputDir(e.target.value)}
-              placeholder={
-                paths
-                  ? `${paths.imageAdult}/FaceSwap`
-                  : '예: D:/.../성인용 이미지/FaceSwap'
-              }
-              disabled={batchLive}
-            />
-          </label>
-          <label
-            className="field"
-            style={{ flexDirection: 'row', alignItems: 'center', gap: '0.4rem' }}
-          >
-            <input
-              type="checkbox"
-              checked={batchSoft}
-              onChange={(e) => setBatchSoft(e.target.checked)}
-              disabled={batchLive}
-            />
-            <span>소프트 마스크</span>
-          </label>
-          <label className="field">
-            <span>face-mask chunk 크기 (1–32) — 한 chunk = python 1회 실행 + SAM 1회 로드</span>
-            <input
-              type="number"
-              min={1}
-              max={32}
-              value={chunkSize}
-              onChange={(e) =>
-                setChunkSize(Math.max(1, Math.min(32, Number(e.target.value) || 1)))
-              }
-              disabled={batchLive}
-            />
-          </label>
-          <label className="field">
-            <span>
-              입력당 출력 수 (1–6) — face-mask 1회 재사용 + V2 워크플로우 N회 호출.
-              {seed.trim() === '' ? ' 매 호출 새 랜덤 시드.' : ' 입력 시드 + (0..N-1).'}
-            </span>
-            <input
-              type="number"
-              min={1}
-              max={6}
-              value={seedsPerImage}
-              onChange={(e) =>
-                setSeedsPerImage(
-                  Math.max(1, Math.min(6, Number(e.target.value) || 1)),
-                )
-              }
-              disabled={batchLive}
-            />
-          </label>
-          <label
-            className="field"
-            style={{ flexDirection: 'row', alignItems: 'center', gap: '0.4rem' }}
-          >
-            <input
-              type="checkbox"
-              checked={saveMaskedImages}
-              onChange={(e) => setSaveMaskedImages(e.target.checked)}
-              disabled={batchLive}
-            />
-            <span>
-              마스킹 PNG 도 저장
-              <span className="hint" style={{ marginLeft: '0.4rem' }}>
-                (<code>{batchOutputDir.trim() || '<출력 폴더>'}/_mask/&lt;그룹&gt;/&lt;파일&gt;__mask.png</code> 에 RGBA 사본)
-              </span>
-            </span>
-          </label>
-
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              disabled={
-                batchBusy ||
-                batchLive ||
-                !batchInputDir.trim() ||
-                !batchOutputDir.trim() ||
-                fmAvail?.available === false
-              }
-              onClick={() => void startBatch()}
-            >
-              {batchBusy ? '시작 중…' : '자동화 시작'}
+          {batchJob?.status === 'paused' && (
+            <button type="button" onClick={() => void resumeBatch()}>
+              재개
             </button>
-            {batchJob?.status === 'running' && (
-              <button type="button" onClick={() => void pauseBatch()}>
-                일시정지
-              </button>
-            )}
-            {batchJob?.status === 'paused' && (
-              <button type="button" onClick={() => void resumeBatch()}>
-                재개
-              </button>
-            )}
-            {batchLive && (
-              <button type="button" onClick={() => void stopBatch()}>
-                중지
-              </button>
-            )}
-          </div>
+          )}
+          {batchLive && (
+            <button type="button" onClick={() => void stopBatch()}>
+              중지
+            </button>
+          )}
+        </div>
 
-          {batchJob && (
-            <div className="meta" style={{ display: 'grid', gap: 4 }}>
-              <div>
-                상태: <code>{batchJob.status}</code> · job{' '}
-                <code>{batchJob.id.slice(0, 8)}…</code>
-              </div>
-              <div>
-                그룹: {batchJob.groups.join(', ') || '—'} · 입력 진행:{' '}
-                <strong>{batchJob.doneImages}</strong> /{' '}
-                <strong>{batchJob.totalImages}</strong>
-                {batchJob.seedsPerImage > 1 && batchJob.currentImageSeedIndex > 0 && (
-                  <>
-                    {' '}
-                    · 현재 입력 seed{' '}
-                    <strong>
-                      {batchJob.currentImageSeedIndex}/{batchJob.seedsPerImage}
-                    </strong>
-                  </>
-                )}
-              </div>
-              <div>
-                저장 <strong>{batchJob.savedImages}</strong>
-                {batchJob.totalOutputs > 0 && (
-                  <>
-                    {' '}/ <strong>{batchJob.totalOutputs}</strong> V2 출력
-                  </>
-                )}
-                {' '}· 얼굴 미감지{' '}
-                <strong>{batchJob.faceMissedImages}</strong> · 실패{' '}
-                <strong>{batchJob.failedImages}</strong>
-                {batchJob.saveMaskedImages && (
-                  <>
-                    {' '}· 마스크 저장 <strong>{batchJob.savedMaskedImages}</strong>
-                  </>
-                )}
-              </div>
-              <div>
-                전체 진행률: <strong>{batchProgress}%</strong>
-              </div>
-              {batchJob.error && <div className="err">에러: {batchJob.error}</div>}
+        {batchJob && (
+          <div className="meta" style={{ display: 'grid', gap: 4 }}>
+            <div>
+              상태: <code>{batchJob.status}</code> · job{' '}
+              <code>{batchJob.id.slice(0, 8)}…</code>
             </div>
-          )}
+            <div>
+              SeeDream: <code>{batchJob.seedreamSize}</code> · watermark{' '}
+              <code>{String(batchJob.seedreamWatermark)}</code> · prompt{' '}
+              <strong>{batchJob.seedreamPromptComposed.length}</strong> chars
+            </div>
+            <div>
+              그룹: {batchJob.groups.join(', ') || '—'} · 입력 진행:{' '}
+              <strong>{batchJob.doneImages}</strong> /{' '}
+              <strong>{batchJob.totalImages}</strong>
+              {batchJob.seedsPerImage > 1 && batchJob.currentImageSeedIndex > 0 && (
+                <>
+                  {' '}
+                  · 현재 입력 seed{' '}
+                  <strong>
+                    {batchJob.currentImageSeedIndex}/{batchJob.seedsPerImage}
+                  </strong>
+                </>
+              )}
+            </div>
+            <div>
+              저장 <strong>{batchJob.savedImages}</strong>
+              {batchJob.totalOutputs > 0 && (
+                <>
+                  {' '}/ <strong>{batchJob.totalOutputs}</strong> SeeDream 출력
+                </>
+              )}
+              {' '}· 얼굴 미감지{' '}
+              <strong>{batchJob.faceMissedImages}</strong> · 실패{' '}
+              <strong>{batchJob.failedImages}</strong>
+              {batchJob.saveMaskedImages && (
+                <>
+                  {' '}· 마스크 저장 <strong>{batchJob.savedMaskedImages}</strong>
+                </>
+              )}
+            </div>
+            <div>
+              전체 진행률: <strong>{batchProgress}%</strong>
+            </div>
+            {batchJob.error && <div className="err">에러: {batchJob.error}</div>}
+          </div>
+        )}
 
-          {batchJob && batchJob.logs.length > 0 && (
-            <details open style={{ marginTop: '0.5rem' }}>
-              <summary>로그</summary>
-              <pre
-                style={{
-                  maxHeight: 240,
-                  overflow: 'auto',
-                  background: '#0b0b0b',
-                  color: '#cfcfcf',
-                  padding: 8,
-                  fontSize: 11,
-                  lineHeight: 1.4,
-                }}
-              >
-                {batchJob.logs.join('\n')}
-              </pre>
-            </details>
-          )}
-        </>
-      )}
+        {batchJob && batchJob.logs.length > 0 && (
+          <details open style={{ marginTop: '0.5rem' }}>
+            <summary>로그</summary>
+            <pre
+              style={{
+                maxHeight: 240,
+                overflow: 'auto',
+                background: '#0b0b0b',
+                color: '#cfcfcf',
+                padding: 8,
+                fontSize: 11,
+                lineHeight: 1.4,
+              }}
+            >
+              {batchJob.logs.join('\n')}
+            </pre>
+          </details>
+        )}
+      </>
 
       {error && <p className="err">{error}</p>}
-
-      {mode !== 'batch' && (
-        <>
-          <AutoSaveBanner
-            canSave={autoSave.canSave}
-            active={autoSave.active}
-            busy={autoSave.busy}
-            folderDisplay={saveFolderBase}
-          />
-          {previewUrl && (
-            <figure className="result">
-              <img src={previewUrl} alt="comfy out" />
-              <figcaption>
-                <a href={previewUrl} target="_blank" rel="noreferrer">
-                  미리보기 (프록시)
-                </a>
-                {autoSave.canSave && (
-                  <button
-                    type="button"
-                    className="preset-btn"
-                    disabled={autoSave.busy || loading}
-                    onClick={() => void saveCurrentPreview()}
-                    style={{ marginLeft: '0.5rem' }}
-                  >
-                    이 결과 저장
-                  </button>
-                )}
-              </figcaption>
-            </figure>
-          )}
-          {savedPath && (
-            <p className="meta">
-              저장됨: <code>{savedPath}</code>
-            </p>
-          )}
-          {saveError && <p className="err">자동 저장 실패: {saveError}</p>}
-          <SavedList records={autoSave.records} />
-        </>
-      )}
     </section>
   )
 }

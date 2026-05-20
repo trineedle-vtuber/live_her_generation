@@ -13,7 +13,7 @@ export type Wan22I2vParams = {
   seed?: number | null
 }
 
-export type VideoGenerationResult = {
+export interface VideoGenerationResult {
   videoUrls: string[]
   requestId?: string
   seed: number

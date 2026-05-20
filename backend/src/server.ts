@@ -5,6 +5,7 @@ import { serverPort } from './config.js'
 import { presetsRouter } from './routes/presets.js'
 import { comfyRouter } from './routes/comfyRoutes.js'
 import { liveherRouter } from './routes/liveherRoutes.js'
+import { installLiveHerSeedance } from './liveher/installLiveHerSeedance.js'
 import { systemFolderRouter } from './routes/systemFolder.routes.js'
 import { MuleRouterError } from './mulerouter/client.js'
 import { editQwenImageSpicy, SEED_MAX } from './mulerouter/qwenEditSpicy.js'
@@ -12,6 +13,7 @@ import {
   generateZImageSpicy,
   parseSizeToDimensions,
 } from './mulerouter/zImageSpicy.js'
+import { generateWan26Image } from './mulerouter/wan26Image.js'
 import { generateWan22I2vSpicy } from './mulerouter/wan22I2vSpicy.js'
 import { postGrokChat, type GrokChatMessage } from './grok/chat.js'
 
@@ -27,6 +29,7 @@ app.use(express.json({ limit: '50mb' }))
 app.use('/api/presets', presetsRouter)
 app.use('/api/comfy', comfyRouter)
 app.use('/api/liveher', liveherRouter)
+await installLiveHerSeedance(liveherRouter)
 app.use('/api/system', systemFolderRouter)
 
 function parseOptionalSeed(raw: unknown): number | undefined {
@@ -218,6 +221,74 @@ app.post(
         ...(size ? { size } : {}),
         n,
         ...(disableSafety ? { safetyFilter: false } : {}),
+      })
+
+      res.json({
+        imageUrl: result.imageUrls[0],
+        imageUrls: result.imageUrls,
+        requestId: result.requestId,
+        seed: result.seed,
+      })
+    } catch (e) {
+      handleError(res, e)
+    }
+  },
+)
+
+app.post(
+  '/api/wan26-image',
+  upload.fields([{ name: 'images', maxCount: 2 }]),
+  async (req, res) => {
+    try {
+      const prompt =
+        typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : ''
+      if (!prompt) {
+        res.status(400).json({ error: 'prompt is required' })
+        return
+      }
+
+      const images: string[] = []
+      const grouped = req.files as
+        | Record<string, Express.Multer.File[]>
+        | undefined
+      const fileList = grouped?.images ?? []
+
+      for (const f of fileList) {
+        const mime = f.mimetype || 'application/octet-stream'
+        images.push(`data:${mime};base64,${f.buffer.toString('base64')}`)
+      }
+
+      if (images.length !== 2) {
+        res.status(400).json({
+          error:
+            'Provide exactly 2 images: two multipart files in field "images".',
+        })
+        return
+      }
+
+      const negativeRaw =
+        typeof req.body?.negative_prompt === 'string'
+          ? req.body.negative_prompt.trim()
+          : ''
+      const sizeRaw =
+        typeof req.body?.size === 'string' ? req.body.size.trim() : ''
+      const size = sizeRaw || '1024*1536'
+
+      const nRaw = parseInt(String(req.body?.n ?? '1'), 10)
+      const n = Number.isFinite(nRaw) ? Math.min(4, Math.max(1, nRaw)) : 1
+
+      const seed = parseOptionalSeed(req.body?.seed)
+      /** 기본: upstream safety_filter 끔. 폼에서 `enableSafety=true` 일 때만 켬. */
+      const enableSafety = req.body?.enableSafety === 'true'
+
+      const result = await generateWan26Image({
+        prompt,
+        images,
+        ...(negativeRaw ? { negativePrompt: negativeRaw } : {}),
+        size,
+        n,
+        ...(seed !== undefined ? { seed } : {}),
+        safetyFilter: enableSafety ? true : false,
       })
 
       res.json({

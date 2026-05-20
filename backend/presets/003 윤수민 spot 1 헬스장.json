@@ -1,0 +1,13 @@
+{
+  "characterPrefix": "A young Korean woman with long brown hair styled in soft loose waves, featuring a natural center part with airy see-through bangs and gentle face-framing layers flowing along the cheeks and shoulders. She has large clear eyes, delicate feminine facial features, fair smooth skin, and a soft elegant visual with a clean natural appearance.",
+  "seedreamExtraPrefix": "A young Korean woman with long ash-brown hair styled in soft loose waves, featuring a natural center part with airy see-through bangs and gentle face-framing layers flowing along the cheeks and shoulders. She has large clear eyes, delicate feminine facial features, fair smooth skin, and a soft elegant visual with a clean natural appearance.",
+  "adultPoseExtra": "in A bright modern pilates and fitness studio with large white curtains, full wall mirrors, clean minimalist interior, pilates reformer machines, yoga mats, dumbbells, and soft natural daylight filling the room. Elegant wellness center atmosphere, realistic contemporary gym background, clean white aesthetic, spacious luxury workout studio, calm and healthy lifestyle mood.",
+  "faceSwapExtraPrefix": "韩风冷色调网红美白滤镜，日本萝莉脸，极致冷白皮，白嫩幼，overexposure，通体雪白，细腻毛孔与真实绒毛清晰可见。高清现实主义风格，细节丰富，动态光影，8K超清。",
+  "faceSwapSeedreamPrompt": "Synthesize the face of the person from first image into the transparent face area of second image, accurately reflecting their facial features and expression. The synthesized face should blend naturally with the overall lighting, skin tone, pose, and background of second image The goal is to generate a realistic image as if the person were posing in that place from the beginning. Keep the face details, hair, and skin texture consistent with the original image while applying natural depth and lighting.",
+  "faceSwapSeedreamPromptPrefix": "",
+  "faceSwapSeedreamPromptSuffix": "",
+  "outputFolder": "",
+  "autoSaveToFolder": true,
+  "name": "003 윤수민 spot 1 헬스장",
+  "updatedAt": "2026-05-19T05:36:47.120Z"
+}

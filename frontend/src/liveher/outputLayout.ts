@@ -17,6 +17,7 @@ export type SavePanelKey =
   | 'qwenEdit'
   | 'video'
   | 'adultVideoBatch'
+  | 'generalVideoAuto'
 
 /** 각 패널이 사용하는 스팟 하위 카테고리 (folderLayout 이름과 일치해야 함). */
 export const PANEL_CATEGORY: Record<
@@ -35,6 +36,7 @@ export const PANEL_CATEGORY: Record<
   qwenEdit: 'imageAdult',
   video: 'videoAdult',
   adultVideoBatch: 'videoAdult',
+  generalVideoAuto: 'generalVideo',
 }
 
 /**
@@ -47,10 +49,11 @@ export const SAVE_PANEL_EXTRA_SEGMENTS: Record<
   zitBase: [],
   dataset: [],
   adultRef: [],
-  faceSwap: ['FaceSwap'],
+  faceSwap: [],
   qwenEdit: ['QwenEdit'],
   video: [],
   adultVideoBatch: [],
+  generalVideoAuto: [],
 }
 
 function joinUnderBase(base: string, extra: readonly string[]): string {

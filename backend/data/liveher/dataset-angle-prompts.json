@@ -22,5 +22,32 @@
   },
   "downward": {
     "prompt": "Edit the image to show the same character from the reference image looking slightly downward, bottom-up angle as if viewed from below, isolated on transparent background, remove all background elements, focus on face only."
+  },
+  "turningback": {
+    "prompt": "Edit the image to show the same character from the reference image turning back, while body facing forward, isolated on transparent background, remove all background elements, focus on face only."
+  },
+  "frontSeductive1": {
+    "prompt": "Edit the image to show the same character from the reference image smiling seductively like having sex in a straight front view, facing the camera directly, isolated on transparent background, remove all background elements, focus on face only."
+  },
+  "frontSeductive2": {
+    "prompt": "Edit the image to show the same character from the reference image moaing seductively like having sex in a straight front view, facing the camera directly, isolated on transparent background, remove all background elements, focus on face only."
+  },
+  "sideLeftSeductive1": {
+    "prompt": "Edit the image to show the same character from the reference image smiling seductively like having sex in a left side profile view, head turned 90 degrees left, isolated on transparent background, remove all background elements, focus on face only."
+  },
+  "sideLeftSeductive2": {
+    "prompt": "Edit the image to show the same character from the reference image moaning seductively like having sex in a left side profile view, head turned 90 degrees left, isolated on transparent background, remove all background elements, focus on face only."
+  },
+  "sideRightSeductive1": {
+    "prompt": "Edit the image to show the same character from the reference image smiling seductively like having sex in a right side profile view, head turned 90 degrees right, isolated on transparent background, remove all background elements, focus on face only."
+  },
+  "sideRightSeductive2": {
+    "prompt": "Edit the image to show the same character from the reference image moaning seductively like having sex in a right side profile view, head turned 90 degrees right, isolated on transparent background, remove all background elements, focus on face only."
+  },
+  "turningbackSeductive1": {
+    "prompt": "Edit the image to show the same character from the reference image smiling seductively like having sex turning back, while body facing forward, isolated on transparent background, remove all background elements, focus on face only."
+  },
+  "turningbackSeductive2": {
+    "prompt": "Edit the image to show the same character from the reference image moaning seductively like having sex turning back, while body facing forward, isolated on transparent background, remove all background elements, focus on face only."
   }
 }

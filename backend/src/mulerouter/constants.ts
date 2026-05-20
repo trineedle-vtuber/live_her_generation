@@ -17,5 +17,9 @@ export const QWEN_IMAGE_EDIT_MAX_PATH =
 export const WAN22_I2V_SPICY_PATH =
   '/vendors/carrothub/v1/wan2.2-i2v-spicy/generation'
 
+/** Wan 2.7 Spicy I2V (720p / 1080p, duration 2–15s). */
+export const WAN27_I2V_SPICY_PATH =
+  '/vendors/carrothub/v1/wan2.7-i2v-spicy/generation'
+
 /** Wan 2.6 image-to-image (Alibaba via MuleRouter), up to 3 reference images. */
 export const WAN26_IMAGE_PATH = '/vendors/alibaba/v1/wan2.6-image/generation'

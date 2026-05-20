@@ -2,6 +2,7 @@ import { mkdir, readdir, readFile, writeFile } from 'fs/promises'
 import { extname, join } from 'path'
 import { randomUUID } from 'node:crypto'
 import { generateWan22I2vSpicy } from '../mulerouter/wan22I2vSpicy.js'
+import { generateWan27I2vSpicy } from '../mulerouter/wan27I2vSpicy.js'
 import {
   downloadToBuffer,
   ensureDirectory,
@@ -11,7 +12,7 @@ import {
 /**
  * 성인용 영상 자동화 — auto-comfy `batch.service.ts` 의 압축 포팅.
  *  - 입력: `폴더/<pose>/img.png` 트리.
- *  - 각 이미지마다 `videosPerImage` 만큼 Wan2.2 Spicy I2V 를 호출.
+ *  - 각 이미지마다 `videosPerImage` 만큼 Wan 2.2 또는 Wan 2.7 Spicy I2V 를 호출.
  *  - 모든 호출은 **랜덤 시드** (Wan22 Spicy 서버측에서 자동 생성). 결정적 재현이
  *    필요한 시나리오가 아니라 다양성 위주 운영에 맞춰 설계.
  *  - 결과 mp4 를 `outputFolder/<pose>/` 로 저장.
@@ -36,8 +37,12 @@ const VIDEO_IMAGE_EXTS = new Set([
   '.bmp',
 ])
 
-export type BatchDuration = 5 | 8
-export type BatchResolution = '480p' | '720p'
+/** 성인용 영상 자동화에서 선택 가능한 MuleRouter Wan I2V 모델. */
+export type AdultWanI2vModel = 'wan22' | 'wan27'
+
+export type Wan22BatchDuration = 5 | 8
+export type Wan22BatchResolution = '480p' | '720p'
+export type Wan27BatchResolution = '720p' | '1080p'
 
 export interface ImageTask {
   poseName: string
@@ -50,10 +55,12 @@ export interface BatchJob {
   folderPath: string
   outputFolderPath: string
   prefixPrompt: string
-  /** 입력 이미지 1장당 호출할 Wan2.2 Spicy 횟수 (모두 랜덤 시드). */
+  /** 입력 이미지 1장당 호출할 Wan Spicy I2V 횟수 (모두 랜덤 시드). */
   videosPerImage: number
-  duration: BatchDuration
-  resolution: BatchResolution
+  wanModel: AdultWanI2vModel
+  /** Wan 2.2: 5 또는 8. Wan 2.7: 2–15. */
+  duration: number
+  resolution: Wan22BatchResolution | Wan27BatchResolution
   status: 'pending' | 'running' | 'paused' | 'completed' | 'failed' | 'stopped'
   currentImageIndex: number
   totalImages: number
@@ -134,22 +141,39 @@ class AdultVideoBatchService {
     outputFolderPath: string
     prefixPrompt: string
     videosPerImage: number
-    duration: BatchDuration
-    resolution: BatchResolution
+    wanModel: AdultWanI2vModel
+    duration: number
+    resolution: string
   }): Promise<BatchJob> {
     const tasks = await this.scanFolder(params.folderPath)
     const videosPerImage = Math.max(
       1,
       Math.min(6, Math.floor(params.videosPerImage)),
     )
+    const wanModel: AdultWanI2vModel =
+      params.wanModel === 'wan27' ? 'wan27' : 'wan22'
+
+    let duration = Math.floor(Number(params.duration))
+    let resolution: Wan22BatchResolution | Wan27BatchResolution
+
+    if (wanModel === 'wan22') {
+      duration = duration === 8 ? 8 : 5
+      resolution = params.resolution === '720p' ? '720p' : '480p'
+    } else {
+      if (!Number.isFinite(duration)) duration = 5
+      duration = Math.max(2, Math.min(15, duration))
+      resolution = params.resolution === '1080p' ? '1080p' : '720p'
+    }
+
     const job: BatchJob = {
       id: randomUUID(),
       folderPath: params.folderPath,
       outputFolderPath: params.outputFolderPath,
       prefixPrompt: params.prefixPrompt,
       videosPerImage,
-      duration: params.duration,
-      resolution: params.resolution,
+      wanModel,
+      duration,
+      resolution,
       status: 'pending',
       currentImageIndex: 0,
       totalImages: tasks.length,
@@ -163,7 +187,7 @@ class AdultVideoBatchService {
     this.stopped.set(job.id, false)
     this.addLog(
       job.id,
-      `Created batch job: ${tasks.length} images × ${videosPerImage} random-seed videos`,
+      `Created batch job (${wanModel}): ${tasks.length} images × ${videosPerImage} random-seed videos · ${duration}s · ${resolution}`,
     )
     return job
   }
@@ -310,14 +334,22 @@ class AdultVideoBatchService {
       )
 
       try {
-        const result = await generateWan22I2vSpicy({
-          image: dataUri,
-          prompt: fullPrompt || posePrompt || job.prefixPrompt,
-          duration: job.duration,
-          resolution: job.resolution,
-          // 항상 랜덤 — Wan22 Spicy 가 서버에서 시드 생성 후 result.seed 로 반환.
-          seed: null,
-        })
+        const result =
+          job.wanModel === 'wan27'
+            ? await generateWan27I2vSpicy({
+                image: dataUri,
+                prompt: fullPrompt || posePrompt || job.prefixPrompt,
+                duration: job.duration,
+                resolution: job.resolution as Wan27BatchResolution,
+                seed: null,
+              })
+            : await generateWan22I2vSpicy({
+                image: dataUri,
+                prompt: fullPrompt || posePrompt || job.prefixPrompt,
+                duration: job.duration as Wan22BatchDuration,
+                resolution: job.resolution as Wan22BatchResolution,
+                seed: null,
+              })
         const url = result.videoUrls[0]
         if (!url) {
           this.addLog(jobId, `  ! upstream returned no video url`)

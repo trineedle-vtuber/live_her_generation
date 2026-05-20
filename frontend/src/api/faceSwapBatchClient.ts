@@ -2,9 +2,6 @@
  * 폴더 자동 Face-Swap 배치 — `/api/liveher/face-swap-batch/*` 호출 래퍼.
  */
 
-import type { FaceSwapLoraEntry } from '../types/characterPreset'
-export type { FaceSwapLoraEntry } from '../types/characterPreset'
-
 export type FaceSwapBatchStatus =
   | 'pending'
   | 'running'
@@ -17,15 +14,16 @@ export interface FaceSwapBatchJob {
   id: string
   inputDir: string
   outputDir: string
-  characterPrefix: string
-  extraPrefix: string
-  seed: number | null
+  loraDatasetDir: string
   soft: boolean
-  instanceId: string | null
-  autoStopPod: boolean
   chunkSize: number
   seedsPerImage: number
-  loras: FaceSwapLoraEntry[] | null
+  seedreamSize: string
+  seedreamWatermark: boolean
+  seedreamPromptPrefix: string
+  seedreamPromptCore: string
+  seedreamPromptSuffix: string
+  seedreamPromptComposed: string
   saveMaskedImages: boolean
   savedMaskedImages: number
   status: FaceSwapBatchStatus
@@ -47,21 +45,19 @@ export interface FaceSwapBatchJob {
 export interface FaceSwapBatchStartParams {
   inputDir: string
   outputDir: string
-  /** 캐릭터 정체성 PREFIX (= `presetFields.characterPrefix`). */
-  characterPrefix: string
-  extraPrefix: string
-  seed: number | null
+  /** 스팟 `로라 제작용 이미지셋` 절대 경로 — 하위 `front` / `side` / `back`. */
+  loraDatasetDir: string
   soft: boolean
-  instanceId: string | null
-  autoStopPod: boolean
   chunkSize?: number
   seedsPerImage?: number
-  /**
-   *  - `undefined` → 워크플로우 기본 LoRA 유지 (Instagram Influencer.safetensors).
-   *  - `[]` → 모든 LoRA 제거 (bypass).
-   *  - 배열 → 각 항목을 노드 446 의 `lora_N` 슬롯에 매핑.
-   */
-  loras?: FaceSwapLoraEntry[]
+  /** 비우면 서버 기본 본문 프롬프트. */
+  seedreamPrompt?: string
+  seedreamPromptPrefix?: string
+  seedreamPromptSuffix?: string
+  /** 생략 시 서버 기본 `3040x5504`. */
+  seedreamSize?: string
+  /** 생략 시 서버 기본 `false`. */
+  seedreamWatermark?: boolean
   /** face-mask 결과 PNG 를 `<outputDir>/_mask/` 에도 따로 저장. 기본 true. */
   saveMaskedImages?: boolean
 }

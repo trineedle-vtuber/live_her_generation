@@ -17,15 +17,19 @@ export type BatchStatus =
   | 'failed'
   | 'stopped'
 
+export type AdultWanI2vModel = 'wan22' | 'wan27'
+
 export interface BatchJob {
   id: string
   folderPath: string
   outputFolderPath: string
   prefixPrompt: string
-  /** 입력 1장당 호출할 Wan2.2 Spicy 횟수 (1–6, 모두 랜덤 시드). */
+  /** 입력 1장당 호출 횟수 (1–6, 모두 랜덤 시드). */
   videosPerImage: number
-  duration: 5 | 8
-  resolution: '480p' | '720p'
+  wanModel: AdultWanI2vModel
+  /** Wan 2.2: 5 | 8. Wan 2.7: 2–15 */
+  duration: number
+  resolution: '480p' | '720p' | '1080p'
   status: BatchStatus
   currentImageIndex: number
   totalImages: number
@@ -42,8 +46,9 @@ export interface StartParams {
   outputFolderPath: string
   prefixPrompt: string
   videosPerImage: number
-  duration: 5 | 8
-  resolution: '480p' | '720p'
+  wanModel: AdultWanI2vModel
+  duration: number
+  resolution: '480p' | '720p' | '1080p'
 }
 
 const ROOT = '/api/liveher/adult-video-batch'
