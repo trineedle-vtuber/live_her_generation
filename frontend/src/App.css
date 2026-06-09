@@ -60,6 +60,134 @@
   margin-top: 1.5rem;
 }
 
+.tab-panel[hidden] {
+  display: none !important;
+}
+
+.liveher-activity-strip {
+  margin: 0.75rem 0 0;
+  padding: 0.65rem 0.75rem;
+  border-radius: 8px;
+  border: 1px solid #2a2f3a;
+  background: #161a22;
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.liveher-activity-strip__workspace {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.6rem;
+  margin-bottom: 0.35rem;
+}
+
+.liveher-activity-strip__workspace-label {
+  color: #8a9199;
+  font-weight: 500;
+}
+
+.liveher-activity-strip__workspace-value {
+  color: #d0e3ff;
+  font-weight: 600;
+}
+
+.liveher-activity-strip__chips {
+  list-style: none;
+  margin: 0.25rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.liveher-activity-strip__chip-row {
+  display: flex;
+  align-items: stretch;
+  gap: 0.35rem;
+}
+
+.liveher-activity-strip__dismiss {
+  flex: 0 0 auto;
+  min-width: 2rem;
+  padding: 0.2rem 0.4rem;
+  border-radius: 6px;
+  border: 1px solid #4a3540;
+  background: #23161a;
+  color: #e06c75;
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.liveher-activity-strip__dismiss:hover {
+  background: #3a252c;
+  border-color: #e06c75;
+}
+
+.liveher-activity-strip__chip {
+  margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0.3rem 0.55rem;
+  border-radius: 6px;
+  border: 1px solid #343b48;
+  background: #1e232c;
+  color: #e8eaed;
+  font-size: 0.78rem;
+  cursor: pointer;
+  text-align: left;
+}
+
+.liveher-activity-strip__chip:hover {
+  border-color: #4a5570;
+}
+
+.liveher-activity-strip__chip--active {
+  border-color: #5b7fd1;
+  background: #252b38;
+}
+
+.liveher-activity-strip__chip-headline {
+  font-weight: 600;
+}
+
+.liveher-activity-strip__chip-phase-label--running {
+  color: #f0c674;
+}
+
+.liveher-activity-strip__chip-phase-label--done {
+  color: #98c379;
+}
+
+.liveher-activity-strip__chip-phase-label--error {
+  color: #e06c75;
+}
+
+.liveher-activity-strip__chip-title {
+  font-weight: 500;
+}
+
+.liveher-activity-strip__chip-count {
+  color: #b8c5d9;
+}
+
+.liveher-activity-strip__chip-phase--running {
+  color: #f0c674;
+}
+
+.liveher-activity-strip__chip-phase--done {
+  color: #98c379;
+}
+
+.liveher-activity-strip__chip-phase--error {
+  color: #e06c75;
+}
+
+.liveher-activity-strip__chip-detail {
+  color: #8a9199;
+}
+
 .panel {
   display: flex;
   flex-direction: column;

@@ -349,6 +349,77 @@ liveherRouter.get('/adult-video-batch/jobs', (_req, res) => {
   res.json({ success: true, jobs: adultVideoBatchService.getAllJobs() })
 })
 
+/** 단일 이미지 → Wan Spicy I2V → 성공 시 본문으로 mp4 바이너리, 실패 시 JSON. */
+liveherRouter.post(
+  '/adult-video-single/run',
+  upload.single('image'),
+  async (req, res) => {
+    try {
+      await adultVideoBatchService.ensurePoseConfig(ADULT_VIDEO_PROMPTS_PATH)
+      const file = req.file
+      if (!file?.buffer) {
+        res
+          .status(400)
+          .json({ success: false, error: 'image multipart field required' })
+        return
+      }
+      const poseName = String(req.body?.poseName ?? '').trim()
+      if (!poseName) {
+        res.status(400).json({ success: false, error: 'poseName is required' })
+        return
+      }
+      const known = new Set(adultVideoBatchService.getPoseNames())
+      if (!known.has(poseName)) {
+        res
+          .status(400)
+          .json({ success: false, error: `unknown pose: ${poseName}` })
+        return
+      }
+      const prefixPrompt = String(req.body?.prefixPrompt ?? '').trim()
+      if (!prefixPrompt) {
+        res.status(400).json({ success: false, error: 'prefixPrompt is required' })
+        return
+      }
+      const wanModel = parseWanModel(req.body?.wanModel)
+      const duration = parseDurationForModel(req.body?.duration, wanModel)
+      const resolutionStr = parseResolutionForModel(req.body?.resolution, wanModel)
+      const resolution =
+        wanModel === 'wan27'
+          ? resolutionStr === '1080p'
+            ? ('1080p' as const)
+            : ('720p' as const)
+          : resolutionStr === '720p'
+            ? ('720p' as const)
+            : ('480p' as const)
+
+      const { buffer, seed } = await adultVideoBatchService.runSingleUploaded({
+        imageBuffer: file.buffer,
+        originalName: file.originalname || 'image.png',
+        mimeHint: file.mimetype ?? '',
+        poseName,
+        prefixPrompt,
+        wanModel,
+        duration,
+        resolution,
+      })
+
+      res.setHeader('Content-Type', 'video/mp4')
+      res.setHeader('X-Adult-Video-Seed', String(seed))
+      const safePose = poseName.replace(/[^a-zA-Z0-9가-힣_-]/g, '_')
+      res.setHeader(
+        'Content-Disposition',
+        `inline; filename*=UTF-8''${encodeURIComponent(`adult-single-${safePose}.mp4`)}`,
+      )
+      res.send(buffer)
+    } catch (e) {
+      res.status(500).json({
+        success: false,
+        error: e instanceof Error ? e.message : 'run failed',
+      })
+    }
+  },
+)
+
 // ─── 성인 레퍼런스 자동화 (ZImageSpicy 다중 포즈 배치) ─────────────────────────
 
 const ADULT_REF_PROMPTS_PATH = join(DATA_DIR, 'adult-pose-prompts.json')

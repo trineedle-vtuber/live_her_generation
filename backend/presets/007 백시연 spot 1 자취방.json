@@ -1,0 +1,13 @@
+{
+  "characterPrefix": "A young Korean woman with shoulder-length dark brown hair styled in a soft layered medium bob, featuring a deep side part with airy side-swept bangs and lightly textured ends curling naturally outward. She has large almond-shaped eyes, straight soft brows, delicate balanced facial features, fair smooth skin, and a calm elegant visual with a clean modern appearance.",
+  "seedreamExtraPrefix": "",
+  "adultPoseExtra": "in A cozy small studio apartment at night, dim warm indoor lighting, compact modern living space with dark furniture, open shelving filled with books and collectibles, a simple bed with gray bedding and soft pillows, TV corner, minimalist urban bachelor room atmosphere, realistic Korean one-room apartment interior, intimate nighttime mood, casual lived-in aesthetic.",
+  "faceSwapExtraPrefix": "韩风冷色调网红美白滤镜，日本萝莉脸，极致冷白皮，白嫩幼，overexposure，通体雪白，细腻毛孔与真实绒毛清晰可见。高清现实主义风格，细节丰富，动态光影，8K超清。",
+  "faceSwapSeedreamPrompt": "Replace the transparent face area of the second image with the exact face and hairstyle from the first image. Use the precise facial features, expression, skin texture, and the full hairstyle including hair length, volume, and hairline from the first image. Blend naturally with the lighting, shadows, and skin tone of the second image. Make it look like the person was originally photographed in that scene. Photorealistic, seamless integration, high detail.",
+  "faceSwapSeedreamPromptPrefix": "",
+  "faceSwapSeedreamPromptSuffix": "",
+  "outputFolder": "",
+  "autoSaveToFolder": true,
+  "name": "007 백시연 spot 1 자취방",
+  "updatedAt": "2026-05-22T05:42:51.044Z"
+}

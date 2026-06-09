@@ -1,4 +1,6 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { useLiveHerActivity, formatActivityWorkspaceLabel } from '../context/LiveHerActivityContext'
+import { useWorkspace } from '../context/WorkspaceContext'
 
 const DEFAULT_SIZE = '1024*1536'
 
@@ -18,6 +20,7 @@ function normalizeWan26Size(raw: string): string | null {
  * 레퍼런스 2장, 포지티브/네거티브, 출력 `size` 는 사용자 지정(기본 1024×1536).
  */
 export default function Wan26ImagePanel() {
+  const { character, spot } = useWorkspace()
   const [image1, setImage1] = useState<File | null>(null)
   const [image2, setImage2] = useState<File | null>(null)
   const [prompt, setPrompt] = useState('')
@@ -28,6 +31,27 @@ export default function Wan26ImagePanel() {
   const [outUrls, setOutUrls] = useState<string[]>([])
   const [requestId, setRequestId] = useState<string | null>(null)
   const [elapsedLabel, setElapsedLabel] = useState<string | null>(null)
+
+  const { setActivity } = useLiveHerActivity()
+  useEffect(() => {
+    const wl = formatActivityWorkspaceLabel(character, spot)
+    const ws = wl ? { workspaceLabel: wl } : {}
+    if (loading) {
+      setActivity('wan26Image', { title: 'Wan 2.6 I2I', phase: 'running', ...ws })
+      return
+    }
+    if (outUrls.length > 0) {
+      setActivity('wan26Image', {
+        title: 'Wan 2.6 I2I',
+        phase: 'done',
+        done: outUrls.length,
+        total: outUrls.length,
+        ...ws,
+      })
+    } else {
+      setActivity('wan26Image', null)
+    }
+  }, [loading, outUrls.length, character, spot, setActivity])
 
   const onSubmit = useCallback(
     async (e: React.FormEvent) => {

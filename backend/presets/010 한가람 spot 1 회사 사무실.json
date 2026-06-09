@@ -1,0 +1,13 @@
+{
+  "characterPrefix": "A young Korean woman with long soft black hair styled in loose natural waves, featuring a clean center part with no bangs and airy face-framing layers cascading smoothly around the cheeks and shoulders. She has large bright eyes, delicate feminine facial features, fair smooth skin, and an elegant refined visual with a soft natural appearance.",
+  "seedreamExtraPrefix": "",
+  "adultPoseExtra": "in A modern executive office with large floor-to-ceiling windows, minimalist luxury interior, sleek wooden desk with a laptop and documents, soft natural daylight, clean beige and gray color palette, elegant corporate atmosphere, private CEO office aesthetic, contemporary business workspace, realistic upscale office interior, calm professional mood.",
+  "faceSwapExtraPrefix": "韩风冷色调网红美白滤镜，日本萝莉脸，极致冷白皮，白嫩幼，overexposure，通体雪白，细腻毛孔与真实绒毛清晰可见。高清现实主义风格，细节丰富，动态光影，8K超清。",
+  "faceSwapSeedreamPrompt": "Replace the transparent face area of the second image with the exact face and hairstyle from the first image. Use the precise facial features, expression, skin texture, and the full hairstyle including hair length, volume, and hairline from the first image. Blend naturally with the lighting, shadows, and skin tone of the second image. Make it look like the person was originally photographed in that scene. Photorealistic, seamless integration, high detail.",
+  "faceSwapSeedreamPromptPrefix": "",
+  "faceSwapSeedreamPromptSuffix": "",
+  "outputFolder": "",
+  "autoSaveToFolder": true,
+  "name": "010 한가람 spot 1 회사 사무실",
+  "updatedAt": "2026-05-26T05:51:17.723Z"
+}

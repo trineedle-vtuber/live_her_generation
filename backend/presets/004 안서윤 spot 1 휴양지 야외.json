@@ -3,11 +3,11 @@
   "seedreamExtraPrefix": "A young Korean woman with long deep black hair styled in soft natural waves, featuring a gentle side part with airy layered bangs and smooth face-framing strands that fall naturally along the cheeks and jawline. She has large round eyes, soft straight brows, delicate balanced facial features, fair clear white skin, and an elegant refined visual.",
   "adultPoseExtra": "in A lush tropical resort garden under bright summer sunlight, vibrant green trees and dense tropical plants surrounding a manicured lawn, natural stone walking path, cozy wooden gazebo hidden among the greenery, peaceful luxury vacation atmosphere, realistic outdoor resort background, warm natural lighting, serene exotic paradise aesthetic.",
   "faceSwapExtraPrefix": "韩风冷色调网红美白滤镜，日本萝莉脸，极致冷白皮，白嫩幼，overexposure，通体雪白，细腻毛孔与真实绒毛清晰可见。高清现实主义风格，细节丰富，动态光影，8K超清。",
-  "faceSwapSeedreamPrompt": "Synthesize the face of the person from first image into the transparent face area of second image, accurately reflecting their facial features and expression. The synthesized face should blend naturally with the overall lighting, skin tone, pose, and background of second image The goal is to generate a realistic image as if the person were posing in that place from the beginning. Keep the face details, hair, and skin texture consistent with the original image while applying natural depth and lighting.",
+  "faceSwapSeedreamPrompt": "Replace the transparent face area of the second image with the exact face and hairstyle from the first image. Use the precise facial features, expression, skin texture, and the full hairstyle including hair length, volume, and hairline from the first image. Blend naturally with the lighting, shadows, and skin tone of the second image. Make it look like the person was originally photographed in that scene. Photorealistic, seamless integration, high detail.",
   "faceSwapSeedreamPromptPrefix": "",
   "faceSwapSeedreamPromptSuffix": "",
   "outputFolder": "",
   "autoSaveToFolder": true,
   "name": "004 안서윤 spot 1 휴양지 야외",
-  "updatedAt": "2026-05-19T07:16:21.819Z"
+  "updatedAt": "2026-05-21T06:11:48.155Z"
 }

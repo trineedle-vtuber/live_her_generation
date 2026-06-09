@@ -1,0 +1,13 @@
+{
+  "characterPrefix": "A young Korean woman with long deep black hair styled in soft natural layers, featuring a clean center part with no bangs and smooth face-framing strands flowing naturally along the cheeks and shoulders. She has large clear eyes, delicate balanced facial features, fair smooth skin, and an elegant refined visual with a calm natural appearance.",
+  "seedreamExtraPrefix": "",
+  "adultPoseExtra": "in A modern indoor screen golf room with a large golf simulator projection screen, artificial turf hitting area, minimalist white paneled walls, soft recessed ceiling lights, cozy lounge seating, realistic virtual golf course display, upscale private golf studio atmosphere, clean luxury indoor sports aesthetic, contemporary screen golf facility interior.",
+  "faceSwapExtraPrefix": "韩风冷色调网红美白滤镜，日本萝莉脸，极致冷白皮，白嫩幼，overexposure，通体雪白，细腻毛孔与真实绒毛清晰可见。高清现实主义风格，细节丰富，动态光影，8K超清。",
+  "faceSwapSeedreamPrompt": "Replace the transparent face area of the second image with the exact face and hairstyle from the first image. Use the precise facial features, expression, skin texture, and the full hairstyle including hair length, volume, and hairline from the first image. Blend naturally with the lighting, shadows, and skin tone of the second image. Make it look like the person was originally photographed in that scene. Photorealistic, seamless integration, high detail.",
+  "faceSwapSeedreamPromptPrefix": "",
+  "faceSwapSeedreamPromptSuffix": "",
+  "outputFolder": "",
+  "autoSaveToFolder": true,
+  "name": "009 강리원 spot 1 스크린 골프장",
+  "updatedAt": "2026-05-26T01:06:47.176Z"
+}

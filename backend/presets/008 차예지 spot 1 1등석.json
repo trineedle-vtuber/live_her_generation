@@ -1,0 +1,13 @@
+{
+  "characterPrefix": "A young Korean woman with long dark brown hair styled in soft natural waves, featuring a clean center part with her forehead fully exposed and no bangs, while delicate face-framing strands flow naturally around the cheeks and shoulders. She has large gentle eyes, soft straight brows, refined feminine facial features, fair smooth skin, and an elegant natural visual with a subtle innocent charm.",
+  "seedreamExtraPrefix": "",
+  "adultPoseExtra": "in A luxurious first-class airplane cabin with soft warm ambient lighting, spacious premium suite interior, elegant beige and silver cabin walls, private seating area, built-in entertainment screen, sleek modern aircraft design, upscale international airline atmosphere, realistic business and first-class flight background, calm cinematic travel aesthetic.",
+  "faceSwapExtraPrefix": "韩风冷色调网红美白滤镜，日本萝莉脸，极致冷白皮，白嫩幼，overexposure，通体雪白，细腻毛孔与真实绒毛清晰可见。高清现实主义风格，细节丰富，动态光影，8K超清。",
+  "faceSwapSeedreamPrompt": "Replace the transparent face area of the second image with the exact face and hairstyle from the first image. Use the precise facial features, expression, skin texture, and the full hairstyle including hair length, volume, and hairline from the first image. Blend naturally with the lighting, shadows, and skin tone of the second image. Make it look like the person was originally photographed in that scene. Photorealistic, seamless integration, high detail.",
+  "faceSwapSeedreamPromptPrefix": "",
+  "faceSwapSeedreamPromptSuffix": "",
+  "outputFolder": "",
+  "autoSaveToFolder": true,
+  "name": "008 차예지 spot 1 1등석",
+  "updatedAt": "2026-05-26T01:09:57.788Z"
+}

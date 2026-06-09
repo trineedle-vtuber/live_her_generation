@@ -1,11 +1,13 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import './App.css'
 import ComfyInstancesPanel from './components/ComfyInstancesPanel'
+import { LiveHerActivityStrip } from './components/LiveHerActivityStrip'
 import PresetPicker from './components/PresetPicker'
 import WorkspaceFolderPanel from './components/WorkspaceFolderPanel'
 import WorkspaceSelector from './components/WorkspaceSelector'
 import { useWorkspace } from './context/WorkspaceContext'
 import AdultVideoBatchPanel from './liveher/AdultVideoBatchPanel'
+import AdultVideoSinglePanel from './liveher/AdultVideoSinglePanel'
 import LiveHerGptImage2Panel from './liveher/LiveHerGptImage2Panel'
 import {
   LiveHerAdultRefPanel,
@@ -18,21 +20,38 @@ import { saveFolderForPanel } from './liveher/outputLayout'
 import type { CharacterPreset, LiveHerPresetFields } from './types/characterPreset'
 import GeneralVideoAutomationPanel from './liveher/GeneralVideoAutomationPanel'
 import LiveHerSeedream45Panel from './liveher/LiveHerSeedream45Panel'
+import type { LiveHerTab } from './liveher/liveHerTabs'
 import Wan26ImagePanel from './liveher/Wan26ImagePanel'
+import {
+  useLiveHerActivity,
+  formatActivityWorkspaceLabel,
+} from './context/LiveHerActivityContext'
 
-type Tab =
-  | 'zitBase'
-  | 'seedream'
-  | 'seedream45'
-  | 'gptImage2'
-  | 'wan26Image'
-  | 'adultRef'
-  | 'faceSwap'
-  | 'generalVideoAuto'
-  | 'adultVideoBatch'
-  | 'edit'
-  | 'video'
-  | 'grok'
+function TabPanel({
+  id,
+  activeTab,
+  mounted,
+  children,
+}: {
+  id: LiveHerTab
+  activeTab: LiveHerTab
+  mounted: boolean
+  children: React.ReactNode
+}) {
+  if (!mounted) return null
+  const hidden = activeTab !== id
+  return (
+    <div
+      role="tabpanel"
+      id={`panel-${id}`}
+      hidden={hidden}
+      className="tab-panel"
+      aria-hidden={hidden}
+    >
+      {children}
+    </div>
+  )
+}
 
 function emptyPresetFields(): LiveHerPresetFields {
   return {
@@ -77,7 +96,7 @@ function fileKey(f: File): string {
 }
 
 export default function App() {
-  const [tab, setTab] = useState<Tab>('zitBase')
+  const [tab, setTab] = useState<LiveHerTab>('zitBase')
   const [presetFields, setPresetFields] = useState<LiveHerPresetFields>(emptyPresetFields)
   const workspace = useWorkspace()
 
@@ -121,6 +140,14 @@ export default function App() {
     ) => saveFolderForPanel(workspace.paths, panel, saveFallback),
     [workspace.paths, saveFallback],
   )
+
+  const [panelMounted, setPanelMounted] = useState<
+    Partial<Record<LiveHerTab, boolean>>
+  >(() => ({ zitBase: true }))
+
+  useEffect(() => {
+    setPanelMounted((prev) => (prev[tab] ? prev : { ...prev, [tab]: true }))
+  }, [tab])
 
   return (
     <div className="app">
@@ -208,6 +235,13 @@ export default function App() {
           </button>
           <button
             type="button"
+            className={tab === 'adultVideoSingle' ? 'active' : ''}
+            onClick={() => setTab('adultVideoSingle')}
+          >
+            단일 성인 영상
+          </button>
+          <button
+            type="button"
             className={tab === 'edit' ? 'active' : ''}
             onClick={() => setTab('edit')}
           >
@@ -228,54 +262,82 @@ export default function App() {
             Grok
           </button>
         </nav>
+        <LiveHerActivityStrip activeTab={tab} onSelectTab={setTab} />
       </header>
 
       <main className="main">
-        {tab === 'zitBase' ? (
+        <TabPanel id="zitBase" activeTab={tab} mounted={!!panelMounted.zitBase}>
           <LiveHerZitBasePanel
             presetFields={presetFields}
             patchPreset={patchPreset}
             saveFolderBase={sf('zitBase')}
           />
-        ) : tab === 'seedream' ? (
+        </TabPanel>
+        <TabPanel id="seedream" activeTab={tab} mounted={!!panelMounted.seedream}>
           <LiveHerSeedreamPanel
             presetFields={presetFields}
             patchPreset={patchPreset}
             saveFolderBase={sf('dataset')}
           />
-        ) : tab === 'seedream45' ? (
+        </TabPanel>
+        <TabPanel id="seedream45" activeTab={tab} mounted={!!panelMounted.seedream45}>
           <LiveHerSeedream45Panel saveFolderBase={sf('zitBase')} />
-        ) : tab === 'gptImage2' ? (
+        </TabPanel>
+        <TabPanel id="gptImage2" activeTab={tab} mounted={!!panelMounted.gptImage2}>
           <LiveHerGptImage2Panel />
-        ) : tab === 'wan26Image' ? (
+        </TabPanel>
+        <TabPanel id="wan26Image" activeTab={tab} mounted={!!panelMounted.wan26Image}>
           <Wan26ImagePanel />
-        ) : tab === 'adultRef' ? (
+        </TabPanel>
+        <TabPanel id="adultRef" activeTab={tab} mounted={!!panelMounted.adultRef}>
           <LiveHerAdultRefPanel
             presetFields={presetFields}
             patchPreset={patchPreset}
           />
-        ) : tab === 'faceSwap' ? (
+        </TabPanel>
+        <TabPanel id="faceSwap" activeTab={tab} mounted={!!panelMounted.faceSwap}>
           <LiveHerFaceSwapPanel
             presetFields={presetFields}
             patchPreset={patchPreset}
           />
-        ) : tab === 'generalVideoAuto' ? (
+        </TabPanel>
+        <TabPanel
+          id="generalVideoAuto"
+          activeTab={tab}
+          mounted={!!panelMounted.generalVideoAuto}
+        >
           <GeneralVideoAutomationPanel presetFields={presetFields} />
-        ) : tab === 'adultVideoBatch' ? (
+        </TabPanel>
+        <TabPanel
+          id="adultVideoBatch"
+          activeTab={tab}
+          mounted={!!panelMounted.adultVideoBatch}
+        >
           <AdultVideoBatchPanel presetFields={presetFields} />
-        ) : tab === 'edit' ? (
+        </TabPanel>
+        <TabPanel
+          id="adultVideoSingle"
+          activeTab={tab}
+          mounted={!!panelMounted.adultVideoSingle}
+        >
+          <AdultVideoSinglePanel presetFields={presetFields} />
+        </TabPanel>
+        <TabPanel id="edit" activeTab={tab} mounted={!!panelMounted.edit}>
           <EditPanel />
-        ) : tab === 'video' ? (
+        </TabPanel>
+        <TabPanel id="video" activeTab={tab} mounted={!!panelMounted.video}>
           <VideoPanel />
-        ) : (
+        </TabPanel>
+        <TabPanel id="grok" activeTab={tab} mounted={!!panelMounted.grok}>
           <GrokChatPanel />
-        )}
+        </TabPanel>
       </main>
     </div>
   )
 }
 
 function EditPanel() {
+  const { character, spot } = useWorkspace()
   const [files, setFiles] = useState<File[]>([])
   const [imageUrlsText, setImageUrlsText] = useState('')
   const [instruction, setInstruction] = useState('')
@@ -290,6 +352,27 @@ function EditPanel() {
   const [requestId, setRequestId] = useState<string | null>(null)
   const [seedLabel, setSeedLabel] = useState<string | null>(null)
   const [elapsedLabel, setElapsedLabel] = useState<string | null>(null)
+
+  const { setActivity } = useLiveHerActivity()
+  useEffect(() => {
+    const wl = formatActivityWorkspaceLabel(character, spot)
+    const ws = wl ? { workspaceLabel: wl } : {}
+    if (loading) {
+      setActivity('edit', { title: 'Qwen Image 편집', phase: 'running', ...ws })
+      return
+    }
+    if (outUrls.length > 0) {
+      setActivity('edit', {
+        title: 'Qwen Image 편집',
+        phase: 'done',
+        done: outUrls.length,
+        total: outUrls.length,
+        ...ws,
+      })
+    } else {
+      setActivity('edit', null)
+    }
+  }, [loading, outUrls.length, character, spot, setActivity])
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -560,6 +643,7 @@ function EditPanel() {
 }
 
 function VideoPanel() {
+  const { character, spot } = useWorkspace()
   const [file, setFile] = useState<File | null>(null)
   const [lastFile, setLastFile] = useState<File | null>(null)
   const [imageUrl, setImageUrl] = useState('')
@@ -575,6 +659,27 @@ function VideoPanel() {
   const [requestId, setRequestId] = useState<string | null>(null)
   const [usedSeed, setUsedSeed] = useState<string | null>(null)
   const [elapsedLabel, setElapsedLabel] = useState<string | null>(null)
+
+  const { setActivity } = useLiveHerActivity()
+  useEffect(() => {
+    const wl = formatActivityWorkspaceLabel(character, spot)
+    const ws = wl ? { workspaceLabel: wl } : {}
+    if (loading) {
+      setActivity('video', { title: 'Wan I2V', phase: 'running', ...ws })
+      return
+    }
+    if (videoUrl) {
+      setActivity('video', {
+        title: 'Wan I2V',
+        phase: 'done',
+        done: 1,
+        total: 1,
+        ...ws,
+      })
+    } else {
+      setActivity('video', null)
+    }
+  }, [loading, videoUrl, character, spot, setActivity])
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault()

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { generalVideoAutomationClient } from '../api/generalVideoAutomationClient'
 import { useWorkspace } from '../context/WorkspaceContext'
+import { useLiveHerActivity, formatActivityWorkspaceLabel } from '../context/LiveHerActivityContext'
 import type { LiveHerPresetFields } from '../types/characterPreset'
 
 /** auto-comfy `AUTOMATION_EMOTIONS` 과 동일 순서. */
@@ -70,7 +71,7 @@ function fmtPlanned(scanData: Record<string, unknown>): string {
 }
 
 export default function GeneralVideoAutomationPanel({ presetFields }: Props) {
-  const { paths, workspaceReady } = useWorkspace()
+  const { paths, workspaceReady, character, spot } = useWorkspace()
   const inputPath = paths?.emotionImages ?? ''
   const outputPath = paths?.generalVideo ?? ''
 
@@ -325,6 +326,51 @@ export default function GeneralVideoAutomationPanel({ presetFields }: Props) {
       trackedIds.filter((id) => isJobPending(jobStatus[id])).length,
     [trackedIds, jobStatus],
   )
+
+  const { setActivity } = useLiveHerActivity()
+  useEffect(() => {
+    const wl = formatActivityWorkspaceLabel(character, spot)
+    const ws = wl ? { workspaceLabel: wl } : {}
+    if (scanning) {
+      setActivity('generalVideoAuto', { title: '입력 스캔', phase: 'running', ...ws })
+      return
+    }
+    if (busy) {
+      setActivity('generalVideoAuto', {
+        title: 'Seedance 큐 등록',
+        phase: 'running',
+        ...ws,
+      })
+      return
+    }
+    if (stopBusy) {
+      setActivity('generalVideoAuto', { title: '큐 중지', phase: 'running', ...ws })
+      return
+    }
+    if (trackedIds.length > 0) {
+      const pending = pendingCount
+      const done = trackedIds.length - pending
+      setActivity('generalVideoAuto', {
+        title: 'Seedance 자동화',
+        phase: pending > 0 ? 'running' : 'done',
+        done,
+        total: trackedIds.length,
+        detail: `${pending}건 대기/진행`,
+        ...ws,
+      })
+    } else {
+      setActivity('generalVideoAuto', null)
+    }
+  }, [
+    scanning,
+    busy,
+    stopBusy,
+    trackedIds,
+    pendingCount,
+    character,
+    spot,
+    setActivity,
+  ])
 
   const handleStopQueues = useCallback(async () => {
     if (pendingCount < 1) return

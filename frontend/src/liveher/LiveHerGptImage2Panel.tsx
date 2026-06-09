@@ -1,4 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { useLiveHerActivity, formatActivityWorkspaceLabel } from '../context/LiveHerActivityContext'
+import { useWorkspace } from '../context/WorkspaceContext'
 
 type GptImgSuccess = {
   success: true
@@ -32,6 +34,7 @@ function base64ToBlob(b64: string, mime: string): Blob {
 }
 
 export default function LiveHerGptImage2Panel() {
+  const { character, spot } = useWorkspace()
   const [prompt, setPrompt] = useState('')
   const [first, setFirst] = useState<File | null>(null)
   const [second, setSecond] = useState<File | null>(null)
@@ -50,6 +53,27 @@ export default function LiveHerGptImage2Panel() {
     [outputFormatHint],
   )
   const downloadExt = useMemo(() => extFromFormat(outputFormatHint), [outputFormatHint])
+
+  const { setActivity } = useLiveHerActivity()
+  useEffect(() => {
+    const wl = formatActivityWorkspaceLabel(character, spot)
+    const ws = wl ? { workspaceLabel: wl } : {}
+    if (loading) {
+      setActivity('gptImage2', { title: 'GPT Image 생성', phase: 'running', ...ws })
+      return
+    }
+    if (preview || lastB64) {
+      setActivity('gptImage2', {
+        title: 'GPT Image',
+        phase: 'done',
+        done: 1,
+        total: 1,
+        ...ws,
+      })
+    } else {
+      setActivity('gptImage2', null)
+    }
+  }, [loading, preview, lastB64, character, spot, setActivity])
 
   async function runHealthProbe() {
     setHealthLoading(true)

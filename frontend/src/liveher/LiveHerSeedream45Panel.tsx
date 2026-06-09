@@ -1,5 +1,7 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { liveherClient } from '../api/liveherClient'
+import { useLiveHerActivity, formatActivityWorkspaceLabel } from '../context/LiveHerActivityContext'
+import { useWorkspace } from '../context/WorkspaceContext'
 
 /** Nudification 토글 ON 시 프롬프트 끝에 붙는 고정 문구(전송 값 = textarea 그대로). */
 const NUDIFICATION_APPEND =
@@ -121,6 +123,32 @@ export default function LiveHerSeedream45Panel({
     () => saveFolderBase.trim().length > 0,
     [saveFolderBase],
   )
+
+  const { character, spot } = useWorkspace()
+  const { setActivity } = useLiveHerActivity()
+  useEffect(() => {
+    const wl = formatActivityWorkspaceLabel(character, spot)
+    const ws = wl ? { workspaceLabel: wl } : {}
+    if (loading) {
+      setActivity('seedream45', {
+        title: 'SeeDream 4.5 생성',
+        phase: 'running',
+        ...ws,
+      })
+      return
+    }
+    if (outUrls.length > 0) {
+      setActivity('seedream45', {
+        title: 'SeeDream 4.5',
+        phase: 'done',
+        done: outUrls.length,
+        total: outUrls.length,
+        ...ws,
+      })
+    } else {
+      setActivity('seedream45', null)
+    }
+  }, [loading, outUrls.length, character, spot, setActivity])
 
   const onSubmit = useCallback(
     async (e: React.FormEvent) => {

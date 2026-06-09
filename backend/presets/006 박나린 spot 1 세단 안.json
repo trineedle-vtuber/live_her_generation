@@ -1,0 +1,13 @@
+{
+  "characterPrefix": "A young Korean woman with long dark brown hair styled in soft natural waves, featuring a loose center part with airy layered curtain bangs and delicate face-framing strands flowing naturally around the cheeks and shoulders. She has large gentle eyes, soft straight brows, refined feminine facial features, fair smooth skin, and an elegant natural visual with a subtle innocent charm.",
+  "seedreamExtraPrefix": "",
+  "adultPoseExtra": "in A modern luxury car interior at night, beige leather passenger seat, soft warm cabin lighting, realistic passenger side door and window details, parked in a quiet outdoor parking lot with distant streetlights and parked cars visible through the windows. Cozy nighttime driving atmosphere, realistic premium sedan passenger seat view only, cinematic urban night aesthetic, calm ambient lighting, no steering wheel visible.",
+  "faceSwapExtraPrefix": "韩风冷色调网红美白滤镜，日本萝莉脸，极致冷白皮，白嫩幼，overexposure，通体雪白，细腻毛孔与真实绒毛清晰可见。高清现实主义风格，细节丰富，动态光影，8K超清。",
+  "faceSwapSeedreamPrompt": "Replace the transparent face area of the second image with the exact face and hairstyle from the first image. Use the precise facial features, expression, skin texture, and the full hairstyle including hair length, volume, and hairline from the first image. Blend naturally with the lighting, shadows, and skin tone of the second image. Make it look like the person was originally photographed in that scene. Photorealistic, seamless integration, high detail.",
+  "faceSwapSeedreamPromptPrefix": "",
+  "faceSwapSeedreamPromptSuffix": "",
+  "outputFolder": "",
+  "autoSaveToFolder": true,
+  "name": "006 박나린 spot 1 세단 안",
+  "updatedAt": "2026-05-21T08:48:12.538Z"
+}

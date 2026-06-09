@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 // `useEffect` 는 폴링/언마운트 정리에만 사용. characterPrefix prefill 은
 // React 권장 "previous-prop 비교" 패턴 (render 중 setState) 로 처리.
 import {
@@ -6,8 +6,10 @@ import {
   type AdultWanI2vModel,
   type BatchImageTask,
   type BatchJob,
+  type StartParams,
 } from '../api/adultVideoBatchClient'
 import { useWorkspace } from '../context/WorkspaceContext'
+import { useLiveHerActivity, formatActivityWorkspaceLabel } from '../context/LiveHerActivityContext'
 import type { LiveHerPresetFields } from '../types/characterPreset'
 
 /**
@@ -30,7 +32,7 @@ interface Props {
 const POLL_INTERVAL_MS = 2000
 
 export default function AdultVideoBatchPanel({ presetFields }: Props) {
-  const { paths, workspaceReady } = useWorkspace()
+  const { paths, workspaceReady, character, spot } = useWorkspace()
 
   const inputPath = paths?.imageAdult ?? ''
   const outputPath = paths?.videoAdult ?? ''
@@ -40,7 +42,7 @@ export default function AdultVideoBatchPanel({ presetFields }: Props) {
   )
   // 입력 1장당 호출할 Wan2.2 Spicy 횟수. 시드는 매 호출마다 서버측 랜덤 (재현
   // 불필요한 운영 흐름 — 다양성만 챙기면 충분).
-  const [videosPerImage, setVideosPerImage] = useState<number>(3)
+  const [videosPerImage, setVideosPerImage] = useState<number>(2)
   const [wanModel, setWanModel] = useState<AdultWanI2vModel>('wan27')
   const [duration, setDuration] = useState<number>(5)
   const [resolution, setResolution] = useState<'480p' | '720p' | '1080p'>(
@@ -55,6 +57,18 @@ export default function AdultVideoBatchPanel({ presetFields }: Props) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [logs, setLogs] = useState<string[]>([])
+
+  const pendingRef = useRef<StartParams[]>([])
+  const wasLiveJobRef = useRef(false)
+  const videoIdleRunLockRef = useRef(false)
+  const [pendingCount, setPendingCount] = useState(0)
+
+  function batchJobIsLive(j: BatchJob | null): boolean {
+    return (
+      !!j &&
+      (j.status === 'running' || j.status === 'paused' || j.status === 'pending')
+    )
+  }
 
   // characterPrefix 를 처음 들어왔을 때만 prefill, 사용자가 손대면 덮어쓰지 않음.
   // 비동기로 들어오는 prop 변화를 감지하기 위해 previous value 와 비교 (React 가
@@ -108,37 +122,24 @@ export default function AdultVideoBatchPanel({ presetFields }: Props) {
     }
   }, [inputPath, localLog])
 
-  const handleStart = useCallback(async () => {
+  const buildStartPayload = useCallback((): StartParams | null => {
     if (!workspaceReady || !inputPath || !outputPath) {
       setError('작업 공간(캐릭터·스팟)을 먼저 선택하세요.')
-      return
+      return null
     }
-    if (!prefixPrompt.trim()) {
+    const pfx = prefixPrompt.trim()
+    if (!pfx) {
       setError('접두 프롬프트를 입력하세요.')
-      return
+      return null
     }
-    setError(null)
-    setBusy(true)
-    try {
-      const created = await adultVideoBatchClient.start({
-        folderPath: inputPath,
-        outputFolderPath: outputPath,
-        prefixPrompt: prefixPrompt.trim(),
-        videosPerImage,
-        wanModel,
-        duration,
-        resolution,
-      })
-      setJob(created)
-      localLog(
-        `작업 시작: ${created.totalImages}장 × ${videosPerImage} (랜덤 시드) = ${created.totalVideos}개 영상`,
-      )
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : '시작 실패'
-      setError(msg)
-      localLog(`시작 실패: ${msg}`)
-    } finally {
-      setBusy(false)
+    return {
+      folderPath: inputPath,
+      outputFolderPath: outputPath,
+      prefixPrompt: pfx,
+      videosPerImage,
+      wanModel,
+      duration,
+      resolution,
     }
   }, [
     workspaceReady,
@@ -149,6 +150,60 @@ export default function AdultVideoBatchPanel({ presetFields }: Props) {
     wanModel,
     duration,
     resolution,
+  ])
+
+  const invokeVideoBatchStart = useCallback(async (params: StartParams) => {
+    const appendLine = (msg: string) => {
+      const ts = new Date().toLocaleTimeString()
+      setLogs((prev) => [...prev, `[${ts}] ${msg}`])
+    }
+    setBusy(true)
+    try {
+      const created = await adultVideoBatchClient.start(params)
+      setJob(created)
+      appendLine(
+        `작업 시작: ${created.totalImages}장 × ${params.videosPerImage} (랜덤 시드) = ${created.totalVideos}개 영상`,
+      )
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : '시작 실패'
+      setError(msg)
+      appendLine(`시작 실패: ${msg}`)
+    } finally {
+      setBusy(false)
+    }
+  }, [])
+
+  const handleStart = useCallback(async () => {
+    setError(null)
+    const payload = buildStartPayload()
+    if (!payload) return
+
+    if (batchJobIsLive(job) || busy) {
+      pendingRef.current.push(payload)
+      const n = pendingRef.current.length
+      setPendingCount(n)
+      localLog(`대기열에 추가 (총 ${n}건)`)
+      return
+    }
+    if (videoIdleRunLockRef.current) {
+      pendingRef.current.push(payload)
+      const n = pendingRef.current.length
+      setPendingCount(n)
+      localLog(`대기열에 추가 (총 ${n}건)`)
+      return
+    }
+
+    videoIdleRunLockRef.current = true
+    try {
+      await invokeVideoBatchStart(payload)
+    } finally {
+      videoIdleRunLockRef.current = false
+    }
+  }, [
+    buildStartPayload,
+    job,
+    busy,
+    invokeVideoBatchStart,
     localLog,
   ])
 
@@ -203,6 +258,19 @@ export default function AdultVideoBatchPanel({ presetFields }: Props) {
     return () => clearInterval(id)
   }, [job])
 
+  useEffect(() => {
+    const live = batchJobIsLive(job)
+    if (live) {
+      wasLiveJobRef.current = true
+      return
+    }
+    if (!wasLiveJobRef.current) return
+    wasLiveJobRef.current = false
+    const next = pendingRef.current.shift()
+    setPendingCount(pendingRef.current.length)
+    if (next) void invokeVideoBatchStart(next)
+  }, [job, invokeVideoBatchStart])
+
   const overallProgress = useMemo(() => {
     if (!job || job.totalVideos === 0) return 0
     const vpi = job.videosPerImage
@@ -214,6 +282,51 @@ export default function AdultVideoBatchPanel({ presetFields }: Props) {
   const isRunning = job?.status === 'running'
   const isPaused = job?.status === 'paused'
   const isLive = isRunning || isPaused || job?.status === 'pending'
+
+  const { setActivity } = useLiveHerActivity()
+  useEffect(() => {
+    const wl = formatActivityWorkspaceLabel(character, spot)
+    const ws = wl ? { workspaceLabel: wl } : {}
+    if (busy) {
+      setActivity('adultVideoBatch', {
+        title: '배치 시작',
+        phase: 'running',
+        ...ws,
+      })
+      return
+    }
+    if (!job && pendingCount === 0) {
+      setActivity('adultVideoBatch', null)
+      return
+    }
+    if (!job) {
+      setActivity('adultVideoBatch', {
+        title: '성인 영상 배치',
+        phase: 'idle',
+        detail: `대기 ${pendingCount}건`,
+        ...ws,
+      })
+      return
+    }
+    const live =
+      job.status === 'running' ||
+      job.status === 'paused' ||
+      job.status === 'pending'
+    const vpi = job.videosPerImage
+    const done =
+      Math.max(0, job.currentImageIndex - 1) * vpi + job.currentVideoIndex
+    const phase =
+      job.status === 'failed' ? 'error' : live ? 'running' : 'done'
+    const q = pendingCount > 0 ? ` · 대기 ${pendingCount}건` : ''
+    setActivity('adultVideoBatch', {
+      title: '성인 영상 배치',
+      phase,
+      done,
+      total: job.totalVideos,
+      detail: `${job.status}${q}`,
+      ...ws,
+    })
+  }, [job, busy, pendingCount, character, spot, setActivity])
 
   return (
     <section className="panel">
@@ -252,7 +365,6 @@ export default function AdultVideoBatchPanel({ presetFields }: Props) {
             onChange={(e) => setPrefixPrompt(e.target.value)}
             rows={3}
             placeholder="예: 1girl, long hair, blue eyes, school uniform"
-            disabled={isLive}
           />
         </label>
 
@@ -271,7 +383,6 @@ export default function AdultVideoBatchPanel({ presetFields }: Props) {
                 Math.max(1, Math.min(6, Number(e.target.value) || 1)),
               )
             }
-            disabled={isLive}
           />
         </label>
 
@@ -279,7 +390,6 @@ export default function AdultVideoBatchPanel({ presetFields }: Props) {
           <span>I2V 모델</span>
           <select
             value={wanModel}
-            disabled={isLive}
             onChange={(e) => {
               const m = e.target.value as AdultWanI2vModel
               setWanModel(m)
@@ -311,7 +421,6 @@ export default function AdultVideoBatchPanel({ presetFields }: Props) {
               onChange={(e) =>
                 setDuration(e.target.value === '8' ? 8 : 5)
               }
-              disabled={isLive}
             >
               <option value="5">5초</option>
               <option value="8">8초</option>
@@ -330,7 +439,6 @@ export default function AdultVideoBatchPanel({ presetFields }: Props) {
                     : 5,
                 )
               }}
-              disabled={isLive}
             />
           )}
         </label>
@@ -343,7 +451,6 @@ export default function AdultVideoBatchPanel({ presetFields }: Props) {
               onChange={(e) =>
                 setResolution(e.target.value === '720p' ? '720p' : '480p')
               }
-              disabled={isLive}
             >
               <option value="480p">480p</option>
               <option value="720p">720p</option>
@@ -356,7 +463,6 @@ export default function AdultVideoBatchPanel({ presetFields }: Props) {
                   e.target.value === '1080p' ? '1080p' : '720p',
                 )
               }
-              disabled={isLive}
             >
               <option value="720p">720p</option>
               <option value="1080p">1080p</option>
@@ -364,20 +470,24 @@ export default function AdultVideoBatchPanel({ presetFields }: Props) {
           )}
         </label>
 
-        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
           <button
             type="button"
             onClick={() => void handleScan()}
-            disabled={scanning || isLive || !inputPath}
+            disabled={scanning || !inputPath}
           >
             {scanning ? '스캔 중…' : '입력 폴더 스캔'}
           </button>
           <button
             type="button"
             onClick={() => void handleStart()}
-            disabled={busy || isLive || !inputPath || !outputPath}
+            disabled={busy || !inputPath || !outputPath}
           >
-            {busy ? '시작 중…' : '자동화 시작'}
+            {busy
+              ? '시작 중…'
+              : isLive
+                ? `대기열에 추가${pendingCount > 0 ? ` (${pendingCount}건)` : ''}`
+                : '자동화 시작'}
           </button>
           {isRunning && (
             <button type="button" onClick={() => void handlePause()}>
@@ -395,6 +505,12 @@ export default function AdultVideoBatchPanel({ presetFields }: Props) {
             </button>
           )}
         </div>
+
+        {pendingCount > 0 && (
+          <p className="meta" style={{ marginTop: 6 }}>
+            순차 실행 대기: <strong>{pendingCount}</strong>건
+          </p>
+        )}
 
         {scanError && <p className="err">{scanError}</p>}
         {error && <p className="err">{error}</p>}

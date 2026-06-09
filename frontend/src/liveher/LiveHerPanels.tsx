@@ -1,17 +1,20 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { LiveHerPresetFields } from '../types/characterPreset'
 import { liveherClient } from '../api/liveherClient'
 import {
   adultRefBatchClient,
   type AdultRefBatchJob,
   type AdultRefSeedMode,
+  type AdultRefStartParams,
 } from '../api/adultRefBatchClient'
 import { faceMaskClient, type FaceMaskAvailability } from '../api/faceMaskClient'
 import {
   faceSwapBatchClient,
   type FaceSwapBatchJob,
+  type FaceSwapBatchStartParams,
 } from '../api/faceSwapBatchClient'
 import { useWorkspace } from '../context/WorkspaceContext'
+import { useLiveHerActivity, formatActivityWorkspaceLabel } from '../context/LiveHerActivityContext'
 import { FACE_SWAP_SEEDREAM_PROMPT_DEFAULT } from './faceSwapDefaults'
 import { datasetAngleKeyToSubfolder } from './datasetAngleSubfolder'
 import { timestampSlug, useAutoSave } from './useAutoSave'
@@ -134,6 +137,7 @@ export function LiveHerZitBasePanel({
   patchPreset: PatchPreset
   saveFolderBase: string
 }) {
+  const { character, spot } = useWorkspace()
   const [prompt, setPrompt] = useState('')
   const [size, setSize] = useState('1024*1536')
   const [seed, setSeed] = useState('')
@@ -152,6 +156,33 @@ export function LiveHerZitBasePanel({
   // 자동 저장 트리거는 끄고, 수동 저장(=`saveOne`) + records 표시용으로만 사용.
   // (`autoSaveEnabled=false` → `active=false` → onSubmit 안에서 자동 저장 호출 없음.)
   const manualSave = useAutoSave(saveFolderBase, false)
+
+  const { setActivity } = useLiveHerActivity()
+  useEffect(() => {
+    const wl = formatActivityWorkspaceLabel(character, spot)
+    const ws = wl ? { workspaceLabel: wl } : {}
+    if (loading) {
+      setActivity('zitBase', {
+        title: 'ZIT 이미지 생성',
+        phase: 'running',
+        done: progress.done,
+        total: progress.total,
+        ...ws,
+      })
+      return
+    }
+    if (progress.total > 0) {
+      setActivity('zitBase', {
+        title: 'ZIT 이미지 생성',
+        phase: 'done',
+        done: progress.done,
+        total: progress.total,
+        ...ws,
+      })
+    } else {
+      setActivity('zitBase', null)
+    }
+  }, [loading, progress.done, progress.total, character, spot, setActivity])
 
   async function generateOne(seedToUse: number | null): Promise<ZitResult> {
     const finalPrompt = combinePrompt(presetFields.characterPrefix, prompt)
@@ -414,6 +445,61 @@ export function LiveHerSeedreamPanel({
   const [saveHint, setSaveHint] = useState<string | null>(null)
   const autoSave = useAutoSave(saveFolderBase, presetFields.autoSaveToFolder ?? true)
 
+  type SeedreamQueuedPayload = {
+    file: File
+    angles: string[]
+    prefix: string
+    autoSaveToFolder: boolean
+  }
+
+  const seedreamQueueRef = useRef<SeedreamQueuedPayload[]>([])
+  /** 로딩 표시였다가 false 가 된 한 번만 다음 큐를 꺼냅니다 (콜백 참조 변경으로 중복 실행 방지). */
+  const seedreamWasLoadingRef = useRef(false)
+  /** `setLoading(true)` 렌더 전 동시 클릭으로 이중 시작되는 것 방지 */
+  const seedreamDirectRunLockRef = useRef(false)
+  const [seedreamPendingCount, setSeedreamPendingCount] = useState(0)
+
+  const { character, spot } = useWorkspace()
+  const { setActivity } = useLiveHerActivity()
+  useEffect(() => {
+    const wl = formatActivityWorkspaceLabel(character, spot)
+    const ws = wl ? { workspaceLabel: wl } : {}
+    if (loading) {
+      setActivity('seedream', {
+        title: '각도 배치',
+        phase: 'running',
+        detail:
+          seedreamPendingCount > 0
+            ? `대기열 ${seedreamPendingCount}건`
+            : undefined,
+        ...ws,
+      })
+      return
+    }
+    if (results.length > 0) {
+      const ok = results.filter((r) => r.ok).length
+      const q =
+        seedreamPendingCount > 0 ? ` · 대기 ${seedreamPendingCount}건` : ''
+      setActivity('seedream', {
+        title: 'SeeDream 데이터셋',
+        phase: 'done',
+        done: ok,
+        total: results.length,
+        detail: `성공 ${ok}/${results.length}${q}`,
+        ...ws,
+      })
+    } else {
+      setActivity('seedream', null)
+    }
+  }, [
+    loading,
+    results,
+    seedreamPendingCount,
+    character,
+    spot,
+    setActivity,
+  ])
+
   const seedreamOk = useMemo(() => results.filter((r) => r.ok), [results])
   const seedreamFail = useMemo(() => results.filter((r) => !r.ok), [results])
 
@@ -441,11 +527,71 @@ export function LiveHerSeedreamPanel({
     }
   }, [])
 
-  async function runBatch() {
+  const runSeedreamBatchPayload = useCallback(
+    async (payload: SeedreamQueuedPayload) => {
+      setError(null)
+      setLog('')
+      setResults([])
+      autoSave.reset()
+      setLoading(true)
+      try {
+        const fd = new FormData()
+        fd.append('image', payload.file)
+        fd.append('angles', JSON.stringify(payload.angles))
+        fd.append('prefix', payload.prefix)
+        const res = await fetch('/api/liveher/seedream/dataset-run', {
+          method: 'POST',
+          body: fd,
+        })
+        const data = (await res.json()) as {
+          error?: string
+          results?: SeedreamAngleResult[]
+        }
+        if (!res.ok) throw new Error(data.error ?? res.statusText)
+        const list = data.results ?? []
+        const ranAt = new Date()
+        setLog(formatSeedreamBatchLog(list, ranAt))
+        setResults(list)
+
+        if (payload.autoSaveToFolder && autoSave.canSave) {
+          const ts = timestampSlug()
+          const items: Array<{
+            url: string
+            subfolder: string
+            defaultBase: string
+          }> = []
+          for (const r of list) {
+            if (!r.ok) continue
+            const angleSafe = r.angle.replace(/[\\/]/g, '_')
+            const subfolder = datasetAngleKeyToSubfolder(r.angle)
+            const urls = r.imageUrls ?? []
+            urls.forEach((url, idx) => {
+              items.push({
+                url,
+                subfolder,
+                defaultBase: `${angleSafe}-${ts}-${idx + 1}`,
+              })
+            })
+          }
+          await autoSave.saveUrls(items)
+        }
+      } catch (e) {
+        setError(e instanceof Error ? e.message : '실패')
+      } finally {
+        setLoading(false)
+      }
+    },
+    [autoSave],
+  )
+
+  const runSeedreamRef = useRef(runSeedreamBatchPayload)
+  useEffect(() => {
+    runSeedreamRef.current = runSeedreamBatchPayload
+  }, [runSeedreamBatchPayload])
+
+  /** 실행 중에는 요청 스냅샷만 큐에 넣어 순차 처리합니다. */
+  async function requestSeedreamBatch() {
     setError(null)
-    setLog('')
-    setResults([])
-    autoSave.reset()
     if (!file) {
       setError('참조 이미지를 선택하세요')
       return
@@ -455,54 +601,38 @@ export function LiveHerSeedreamPanel({
       setError('각도를 하나 이상 선택하세요')
       return
     }
-    setLoading(true)
+    const payload: SeedreamQueuedPayload = {
+      file,
+      angles,
+      prefix: presetFields.seedreamExtraPrefix ?? '',
+      autoSaveToFolder: presetFields.autoSaveToFolder ?? true,
+    }
+    const busyGate = loading || seedreamDirectRunLockRef.current
+    if (busyGate) {
+      seedreamQueueRef.current.push(payload)
+      setSeedreamPendingCount(seedreamQueueRef.current.length)
+      return
+    }
+    seedreamDirectRunLockRef.current = true
     try {
-      const fd = new FormData()
-      fd.append('image', file)
-      fd.append('angles', JSON.stringify(angles))
-      fd.append('prefix', presetFields.seedreamExtraPrefix ?? '')
-      const res = await fetch('/api/liveher/seedream/dataset-run', {
-        method: 'POST',
-        body: fd,
-      })
-      const data = (await res.json()) as {
-        error?: string
-        results?: SeedreamAngleResult[]
-      }
-      if (!res.ok) throw new Error(data.error ?? res.statusText)
-      const list = data.results ?? []
-      const ranAt = new Date()
-      setLog(formatSeedreamBatchLog(list, ranAt))
-      setResults(list)
-
-      if (autoSave.active) {
-        const ts = timestampSlug()
-        const items: Array<{
-          url: string
-          subfolder: string
-          defaultBase: string
-        }> = []
-        for (const r of list) {
-          if (!r.ok) continue
-          const angleSafe = r.angle.replace(/[\\/]/g, '_')
-          const subfolder = datasetAngleKeyToSubfolder(r.angle)
-          const urls = r.imageUrls ?? []
-          urls.forEach((url, idx) => {
-            items.push({
-              url,
-              subfolder,
-              defaultBase: `${angleSafe}-${ts}-${idx + 1}`,
-            })
-          })
-        }
-        await autoSave.saveUrls(items)
-      }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : '실패')
+      await runSeedreamBatchPayload(payload)
     } finally {
-      setLoading(false)
+      seedreamDirectRunLockRef.current = false
     }
   }
+
+  useEffect(() => {
+    if (loading) {
+      seedreamWasLoadingRef.current = true
+      return
+    }
+    if (!seedreamWasLoadingRef.current) return
+    seedreamWasLoadingRef.current = false
+
+    const next = seedreamQueueRef.current.shift()
+    setSeedreamPendingCount(seedreamQueueRef.current.length)
+    if (next) void runSeedreamRef.current(next)
+  }, [loading])
 
   async function saveAllResults() {
     if (results.length === 0) return
@@ -602,9 +732,24 @@ export function LiveHerSeedreamPanel({
           ))}
         </div>
       </fieldset>
-      <button type="button" disabled={loading} onClick={() => void runBatch()}>
-        {loading ? '생성 중…' : '선택 각도 배치 실행'}
-      </button>
+      <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+        <button
+          type="button"
+          disabled={!file || angleKeys.filter((k) => selected[k]).length < 1}
+          onClick={() => void requestSeedreamBatch()}
+        >
+          {loading
+            ? seedreamPendingCount > 0
+              ? `생성 중… (대기 ${seedreamPendingCount}건)`
+              : '생성 중…'
+            : '선택 각도 배치 실행'}
+        </button>
+        {seedreamPendingCount > 0 && !loading && (
+          <span className="meta">
+            순차 실행 대기: <strong>{seedreamPendingCount}</strong>건
+          </span>
+        )}
+      </div>
       <AutoSaveBanner
         canSave={autoSave.canSave}
         active={autoSave.active}
@@ -715,7 +860,7 @@ export function LiveHerAdultRefPanel({
   presetFields: LiveHerPresetFields
   patchPreset: PatchPreset
 }) {
-  const { paths, workspaceReady } = useWorkspace()
+  const { paths, workspaceReady, character, spot } = useWorkspace()
   const outputDir = paths?.adultRefImages ?? ''
 
   const [poses, setPoses] = useState<Record<string, { prompt?: string }>>({})
@@ -765,9 +910,22 @@ export function LiveHerAdultRefPanel({
   const totalImages = selectedKeys.length * Math.max(1, seedsPerPose)
 
   function toggleAll(value: boolean) {
+
     const next: Record<string, boolean> = {}
     for (const k of poseKeys) next[k] = value
     setSelected(next)
+  }
+
+  const pendingRef = useRef<AdultRefStartParams[]>([])
+  const wasLiveJobRef = useRef(false)
+  const adultRefIdleRunLockRef = useRef(false)
+  const [pendingCount, setPendingCount] = useState(0)
+
+  function adultRefJobIsLive(j: AdultRefBatchJob | null): boolean {
+    return (
+      !!j &&
+      (j.status === 'running' || j.status === 'paused' || j.status === 'pending')
+    )
   }
 
   const isLive =
@@ -775,38 +933,74 @@ export function LiveHerAdultRefPanel({
     job?.status === 'paused' ||
     job?.status === 'pending'
 
-  async function handleStart() {
+  function buildAdultRefPayload(): AdultRefStartParams | null {
     if (!workspaceReady || !outputDir) {
       setError('작업 공간(캐릭터·스팟)을 먼저 선택하세요.')
-      return
+      return null
     }
     if (selectedKeys.length === 0) {
       setError('포즈를 하나 이상 선택하세요.')
-      return
+      return null
     }
-    setError(null)
+    return {
+      characterPrefix: presetFields.characterPrefix ?? '',
+      commonSuffix: presetFields.adultPoseExtra ?? '',
+      poses: [...selectedKeys],
+      seedsPerPose,
+      size,
+      outputDir,
+      seedMode,
+    }
+  }
+
+  const invokeAdultRefStart = useCallback(async (payload: AdultRefStartParams) => {
+    const appendLine = (msg: string) => {
+      const ts = new Date().toLocaleTimeString()
+      setLogs((prev) => [...prev, `[${ts}] ${msg}`])
+    }
     setBusy(true)
     try {
-      const { job: created, warning } = await adultRefBatchClient.start({
-        characterPrefix: presetFields.characterPrefix ?? '',
-        commonSuffix: presetFields.adultPoseExtra ?? '',
-        poses: selectedKeys,
-        seedsPerPose,
-        size,
-        outputDir,
-        seedMode,
-      })
+      const { job: created, warning } = await adultRefBatchClient.start(payload)
       setJob(created)
-      localLog(
+      appendLine(
         `자동화 시작: ${created.totalPoses}개 포즈 × ${created.seedsPerPose}개 = ${created.totalImages}장 (mode=${created.seedMode})`,
       )
-      if (warning) localLog(`주의: ${warning}`)
+      if (warning) appendLine(`주의: ${warning}`)
     } catch (e) {
       const msg = e instanceof Error ? e.message : '시작 실패'
       setError(msg)
-      localLog(`시작 실패: ${msg}`)
+      appendLine(`시작 실패: ${msg}`)
     } finally {
       setBusy(false)
+    }
+  }, [])
+
+  async function handleStart() {
+    const payload = buildAdultRefPayload()
+    if (!payload) return
+    setError(null)
+
+    const liveNow = adultRefJobIsLive(job)
+    if (liveNow || busy) {
+      pendingRef.current.push(payload)
+      const n = pendingRef.current.length
+      setPendingCount(n)
+      localLog(`대기열에 추가 (총 ${n}건)`)
+      return
+    }
+    if (adultRefIdleRunLockRef.current) {
+      pendingRef.current.push(payload)
+      const n = pendingRef.current.length
+      setPendingCount(n)
+      localLog(`대기열에 추가 (총 ${n}건)`)
+      return
+    }
+
+    adultRefIdleRunLockRef.current = true
+    try {
+      await invokeAdultRefStart(payload)
+    } finally {
+      adultRefIdleRunLockRef.current = false
     }
   }
 
@@ -860,6 +1054,20 @@ export function LiveHerAdultRefPanel({
     return () => clearInterval(id)
   }, [job])
 
+  useEffect(() => {
+    const live = adultRefJobIsLive(job)
+    if (live) {
+      wasLiveJobRef.current = true
+      return
+    }
+    if (!wasLiveJobRef.current) return
+    wasLiveJobRef.current = false
+
+    const next = pendingRef.current.shift()
+    setPendingCount(pendingRef.current.length)
+    if (next) void invokeAdultRefStart(next)
+  }, [job, invokeAdultRefStart])
+
   const overallProgress = useMemo(() => {
     if (!job || job.totalImages === 0) return 0
     return Math.min(
@@ -867,6 +1075,44 @@ export function LiveHerAdultRefPanel({
       Math.round((job.currentSeedIndex / job.totalImages) * 100),
     )
   }, [job])
+
+  const { setActivity } = useLiveHerActivity()
+  useEffect(() => {
+    const wl = formatActivityWorkspaceLabel(character, spot)
+    const ws = wl ? { workspaceLabel: wl } : {}
+    if (busy) {
+      setActivity('adultRef', { title: '배치 시작', phase: 'running', ...ws })
+      return
+    }
+    if (!job && pendingCount === 0) {
+      setActivity('adultRef', null)
+      return
+    }
+    if (!job) {
+      setActivity('adultRef', {
+        title: '성인 레퍼런스',
+        phase: 'idle',
+        detail: `대기 ${pendingCount}건`,
+        ...ws,
+      })
+      return
+    }
+    const live =
+      job.status === 'running' ||
+      job.status === 'paused' ||
+      job.status === 'pending'
+    const phase =
+      job.status === 'failed' ? 'error' : live ? 'running' : 'done'
+    const q = pendingCount > 0 ? ` · 대기 ${pendingCount}건` : ''
+    setActivity('adultRef', {
+      title: '성인 레퍼런스',
+      phase,
+      done: job.currentSeedIndex,
+      total: job.totalImages,
+      detail: `${job.status}${q}`,
+      ...ws,
+    })
+  }, [job, busy, pendingCount, character, spot, setActivity])
 
   return (
     <section className="panel">
@@ -894,7 +1140,6 @@ export function LiveHerAdultRefPanel({
             value={presetFields.characterPrefix ?? ''}
             onChange={(e) => patchPreset({ characterPrefix: e.target.value })}
             rows={3}
-            disabled={isLive}
           />
         </label>
 
@@ -904,7 +1149,6 @@ export function LiveHerAdultRefPanel({
             value={presetFields.adultPoseExtra ?? ''}
             onChange={(e) => patchPreset({ adultPoseExtra: e.target.value })}
             rows={2}
-            disabled={isLive}
           />
         </label>
 
@@ -915,7 +1159,6 @@ export function LiveHerAdultRefPanel({
               type="button"
               className="preset-btn"
               onClick={() => toggleAll(true)}
-              disabled={isLive}
             >
               전체
             </button>
@@ -923,7 +1166,6 @@ export function LiveHerAdultRefPanel({
               type="button"
               className="preset-btn"
               onClick={() => toggleAll(false)}
-              disabled={isLive}
             >
               해제
             </button>
@@ -957,7 +1199,6 @@ export function LiveHerAdultRefPanel({
                   onChange={(e) =>
                     setSelected((prev) => ({ ...prev, [k]: e.target.checked }))
                   }
-                  disabled={isLive}
                 />
                 <code style={{ fontSize: '0.78rem' }}>{k}</code>
               </label>
@@ -975,7 +1216,6 @@ export function LiveHerAdultRefPanel({
             onChange={(e) =>
               setSeedsPerPose(Math.max(1, Math.min(10, Number(e.target.value) || 1)))
             }
-            disabled={isLive}
           />
         </label>
 
@@ -988,7 +1228,6 @@ export function LiveHerAdultRefPanel({
                 name="adult-ref-seed-mode"
                 checked={seedMode === 'random'}
                 onChange={() => setSeedMode('random')}
-                disabled={isLive}
               />
               {' 랜덤 (매번 다른 결과)'}
             </label>
@@ -998,7 +1237,6 @@ export function LiveHerAdultRefPanel({
                 name="adult-ref-seed-mode"
                 checked={seedMode === 'fixed'}
                 onChange={() => setSeedMode('fixed')}
-                disabled={isLive}
               />
               {' 고정 시드 (재현 가능, 5개 prefix 시드 안에서)'}
             </label>
@@ -1011,17 +1249,20 @@ export function LiveHerAdultRefPanel({
             type="text"
             value={size}
             onChange={(e) => setSize(e.target.value)}
-            disabled={isLive}
           />
         </label>
 
-        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
           <button
             type="button"
             onClick={() => void handleStart()}
-            disabled={busy || isLive || !outputDir || selectedKeys.length === 0}
+            disabled={busy || !outputDir || selectedKeys.length === 0}
           >
-            {busy ? '시작 중…' : `자동화 시작 (예상 ${totalImages}장)`}
+            {busy
+              ? '시작 중…'
+              : isLive
+                ? `대기열에 추가${pendingCount > 0 ? ` (${pendingCount}건)` : ''}`
+                : `자동화 시작 (예상 ${totalImages}장)`}
           </button>
           {job?.status === 'running' && (
             <button type="button" onClick={() => void handlePause()}>
@@ -1086,6 +1327,15 @@ export function LiveHerAdultRefPanel({
 
 const FACESWAP_BATCH_POLL_MS = 2000
 
+function faceSwapBatchJobIsLive(job: FaceSwapBatchJob | null): boolean {
+  return (
+    !!job &&
+    (job.status === 'running' ||
+      job.status === 'paused' ||
+      job.status === 'pending')
+  )
+}
+
 /**
  * Face Swap — 폴더 배치: `face_mask.py` + SeeDream 4.5 (이중 이미지).
  * 입력 포즈 트리(`<input>/<pose>/`) 또는 평면(`<input>/`) 자동 감지.
@@ -1099,7 +1349,7 @@ export function LiveHerFaceSwapPanel({
   presetFields: LiveHerPresetFields
   patchPreset: PatchPreset
 }) {
-  const { paths } = useWorkspace()
+  const { paths, character, spot } = useWorkspace()
 
   const [error, setError] = useState<string | null>(null)
 
@@ -1124,12 +1374,6 @@ export function LiveHerFaceSwapPanel({
     }
   }, [])
 
-  // ── batch 모드 상태 ────────────────────────────────────────────────────────
-  // workspace paths defaults: input = adultRefImages (성인 레퍼런스 결과),
-  // output = imageAdult 루트 (성인용 이미지; 다음 단계 영상 배치 입력과 동일).
-  // useState lazy init 으로 마운트 시 paths 가 이미 있으면 즉시 채우고, 이후
-  // workspace 가 갈리면 previous-prop 비교로 1회만 prefill (사용자가 직접
-  // 수정한 값은 보존).
   const [batchInputDir, setBatchInputDir] = useState<string>(
     () => paths?.adultRefImages ?? '',
   )
@@ -1139,17 +1383,26 @@ export function LiveHerFaceSwapPanel({
   const [loraDatasetDir, setLoraDatasetDir] = useState<string>(
     () => paths?.loraDataset ?? '',
   )
-  const [prevPaths, setPrevPaths] = useState(paths)
-  if (paths !== prevPaths) {
-    setPrevPaths(paths)
-    if (paths) {
-      setBatchInputDir((prev) => prev || paths.adultRefImages)
-      setBatchOutputDir(
-        (prev) => prev || paths.imageAdult.replace(/[\\/]+$/, ''),
-      )
-      setLoraDatasetDir((prev) => prev || paths.loraDataset)
+
+  // workspace paths 기본값: 캐릭터·스팟(workspace)이 바뀔 때만 paths 로 덮어씁니다.
+  // 같은 작업 공간에서 경로 새로고침만 하는 경우 사용자가 수정한 폴더는 유지합니다.
+  const batchPathsSyncedForWorkspaceRef = useRef('')
+  useEffect(() => {
+    const key = `${character}|${spot}`
+    if (!character.trim() || !spot.trim() || !paths) {
+      batchPathsSyncedForWorkspaceRef.current = ''
+      return
     }
-  }
+    if (batchPathsSyncedForWorkspaceRef.current === key) return
+    batchPathsSyncedForWorkspaceRef.current = key
+    setBatchInputDir(paths.adultRefImages)
+    setBatchOutputDir(paths.imageAdult.replace(/[\\/]+$/, ''))
+    setLoraDatasetDir(paths.loraDataset)
+  }, [character, spot, paths])
+  const faceSwapPendingRef = useRef<FaceSwapBatchStartParams[]>([])
+  const faceSwapWasLiveRef = useRef(false)
+  const faceSwapIdleRunLockRef = useRef(false)
+  const [faceSwapPendingCount, setFaceSwapPendingCount] = useState(0)
   const [batchSoft, setBatchSoft] = useState(false)
   const [chunkSize, setChunkSize] = useState(8)
   const [seedsPerImage, setSeedsPerImage] = useState(3)
@@ -1179,44 +1432,88 @@ export function LiveHerFaceSwapPanel({
     return () => clearInterval(id)
   }, [batchJob, batchLive])
 
-  async function startBatch() {
-    setError(null)
-    if (!batchInputDir.trim() || !batchOutputDir.trim()) {
-      setError('입력/출력 폴더를 입력하세요')
-      return
-    }
-    if (!loraDatasetDir.trim()) {
-      setError('로라 제작용 이미지셋(루트) 폴더 경로를 입력하세요')
-      return
-    }
+  const invokeFaceSwapStart = useCallback(async (payload: FaceSwapBatchStartParams) => {
     setBatchBusy(true)
     try {
-      const job = await faceSwapBatchClient.start({
-        inputDir: batchInputDir.trim(),
-        outputDir: batchOutputDir.trim(),
-        loraDatasetDir: loraDatasetDir.trim(),
-        soft: batchSoft,
-        chunkSize,
-        seedsPerImage,
-        saveMaskedImages,
-        seedreamPrompt: (() => {
-          const core =
-            presetFields.faceSwapSeedreamPrompt ??
-            FACE_SWAP_SEEDREAM_PROMPT_DEFAULT
-          const t = core.trim()
-          return t.length > 0 ? t : undefined
-        })(),
-        seedreamPromptPrefix: presetFields.faceSwapSeedreamPromptPrefix ?? '',
-        seedreamPromptSuffix: presetFields.faceSwapSeedreamPromptSuffix ?? '',
-      })
-      setBatchJob(job)
+      const j = await faceSwapBatchClient.start(payload)
+      setBatchJob(j)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'batch start failed')
+      throw e
     } finally {
       setBatchBusy(false)
     }
+  }, [])
+
+  function buildFaceSwapPayload(): FaceSwapBatchStartParams | null {
+    setError(null)
+    if (!batchInputDir.trim() || !batchOutputDir.trim()) {
+      setError('입력/출력 폴더를 입력하세요')
+      return null
+    }
+    if (!loraDatasetDir.trim()) {
+      setError('로라 제작용 이미지셋(루트) 폴더 경로를 입력하세요')
+      return null
+    }
+    return {
+      inputDir: batchInputDir.trim(),
+      outputDir: batchOutputDir.trim(),
+      loraDatasetDir: loraDatasetDir.trim(),
+      soft: batchSoft,
+      chunkSize,
+      seedsPerImage,
+      saveMaskedImages,
+      seedreamPrompt: (() => {
+        const core =
+          presetFields.faceSwapSeedreamPrompt ??
+          FACE_SWAP_SEEDREAM_PROMPT_DEFAULT
+        const t = core.trim()
+        return t.length > 0 ? t : undefined
+      })(),
+      seedreamPromptPrefix: presetFields.faceSwapSeedreamPromptPrefix ?? '',
+      seedreamPromptSuffix: presetFields.faceSwapSeedreamPromptSuffix ?? '',
+    }
   }
 
+  async function startBatch() {
+    const payload = buildFaceSwapPayload()
+    if (!payload) return
+    const liveNow = faceSwapBatchJobIsLive(batchJob)
+    if (liveNow || batchBusy) {
+      faceSwapPendingRef.current.push(payload)
+      setFaceSwapPendingCount(faceSwapPendingRef.current.length)
+      return
+    }
+    if (faceSwapIdleRunLockRef.current) {
+      faceSwapPendingRef.current.push(payload)
+      setFaceSwapPendingCount(faceSwapPendingRef.current.length)
+      return
+    }
+    faceSwapIdleRunLockRef.current = true
+    try {
+      await invokeFaceSwapStart(payload)
+    } catch {
+      /* setError handled in invokeFaceSwapStart */
+    } finally {
+      faceSwapIdleRunLockRef.current = false
+    }
+  }
+
+  useEffect(() => {
+    const live = faceSwapBatchJobIsLive(batchJob)
+    if (live) {
+      faceSwapWasLiveRef.current = true
+      return
+    }
+    if (!faceSwapWasLiveRef.current) return
+    faceSwapWasLiveRef.current = false
+
+    const next = faceSwapPendingRef.current.shift()
+    setFaceSwapPendingCount(faceSwapPendingRef.current.length)
+    if (!next) return
+
+    void invokeFaceSwapStart(next).catch(() => {})
+  }, [batchJob, invokeFaceSwapStart])
   async function pauseBatch() {
     if (!batchJob) return
     try {
@@ -1251,6 +1548,56 @@ export function LiveHerFaceSwapPanel({
     )
   }, [batchJob])
 
+  const { setActivity } = useLiveHerActivity()
+  useEffect(() => {
+    const wl = formatActivityWorkspaceLabel(character, spot)
+    const ws = wl ? { workspaceLabel: wl } : {}
+    if (batchBusy) {
+      setActivity('faceSwap', {
+        title: 'Face Swap 배치',
+        phase: 'running',
+        ...ws,
+      })
+      return
+    }
+    if (!batchJob && faceSwapPendingCount === 0) {
+      setActivity('faceSwap', null)
+      return
+    }
+    if (!batchJob) {
+      setActivity('faceSwap', {
+        title: 'Face Swap 배치',
+        phase: 'idle',
+        detail:
+          faceSwapPendingCount > 0
+            ? `대기 ${faceSwapPendingCount}건`
+            : undefined,
+        ...ws,
+      })
+      return
+    }
+    const live = batchLive
+    const phase =
+      batchJob.status === 'failed' ? 'error' : live ? 'running' : 'done'
+    const q = faceSwapPendingCount > 0 ? ` · 대기 ${faceSwapPendingCount}건` : ''
+    setActivity('faceSwap', {
+      title: 'Face Swap 배치',
+      phase,
+      done: batchJob.doneImages,
+      total: batchJob.totalImages,
+      detail: `${batchJob.status}${q}`,
+      ...ws,
+    })
+  }, [
+    batchJob,
+    batchBusy,
+    batchLive,
+    faceSwapPendingCount,
+    character,
+    spot,
+    setActivity,
+  ])
+
   // ── render ─────────────────────────────────────────────────────────────────
   return (
     <section className="panel">
@@ -1277,7 +1624,6 @@ export function LiveHerFaceSwapPanel({
           }
           rows={2}
           placeholder="본문 앞에 붙습니다. 여러 줄 가능."
-          disabled={batchLive}
         />
       </label>
       <label className="field">
@@ -1293,7 +1639,6 @@ export function LiveHerFaceSwapPanel({
           onChange={(e) => patchPreset({ faceSwapSeedreamPrompt: e.target.value })}
           rows={6}
           placeholder="필요 시 수정. 전부 지우면 서버 기본 문장으로 대체됩니다."
-          disabled={batchLive}
         />
       </label>
       <label className="field">
@@ -1305,7 +1650,6 @@ export function LiveHerFaceSwapPanel({
           }
           rows={2}
           placeholder="본문 뒤에 붙습니다."
-          disabled={batchLive}
         />
       </label>
 
@@ -1323,7 +1667,6 @@ export function LiveHerFaceSwapPanel({
           placeholder={
             paths?.loraDataset ?? '예: D:/.../스팟/로라 제작용 이미지셋'
           }
-          disabled={batchLive}
         />
       </label>
 
@@ -1335,7 +1678,6 @@ export function LiveHerFaceSwapPanel({
             value={batchInputDir}
             onChange={(e) => setBatchInputDir(e.target.value)}
             placeholder={paths?.adultRefImages ?? '예: D:/.../레퍼런스 성인용 이미지'}
-            disabled={batchLive}
           />
         </label>
         <label className="field">
@@ -1349,7 +1691,6 @@ export function LiveHerFaceSwapPanel({
                 ? paths.imageAdult.replace(/[\\/]+$/, '')
                 : '예: D:/.../성인용 이미지'
             }
-            disabled={batchLive}
           />
         </label>
         <label
@@ -1360,7 +1701,6 @@ export function LiveHerFaceSwapPanel({
             type="checkbox"
             checked={batchSoft}
             onChange={(e) => setBatchSoft(e.target.checked)}
-            disabled={batchLive}
           />
           <span>소프트 마스크</span>
         </label>
@@ -1374,7 +1714,6 @@ export function LiveHerFaceSwapPanel({
             onChange={(e) =>
               setChunkSize(Math.max(1, Math.min(32, Number(e.target.value) || 1)))
             }
-            disabled={batchLive}
           />
         </label>
         <label className="field">
@@ -1392,7 +1731,6 @@ export function LiveHerFaceSwapPanel({
                 Math.max(1, Math.min(6, Number(e.target.value) || 1)),
               )
             }
-            disabled={batchLive}
           />
         </label>
         <label
@@ -1403,7 +1741,6 @@ export function LiveHerFaceSwapPanel({
             type="checkbox"
             checked={saveMaskedImages}
             onChange={(e) => setSaveMaskedImages(e.target.checked)}
-            disabled={batchLive}
           />
           <span>
             마스킹 PNG 도 저장
@@ -1414,12 +1751,11 @@ export function LiveHerFaceSwapPanel({
           </span>
         </label>
 
-        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
           <button
             type="button"
             disabled={
               batchBusy ||
-              batchLive ||
               !batchInputDir.trim() ||
               !batchOutputDir.trim() ||
               !loraDatasetDir.trim() ||
@@ -1427,7 +1763,11 @@ export function LiveHerFaceSwapPanel({
             }
             onClick={() => void startBatch()}
           >
-            {batchBusy ? '시작 중…' : '자동화 시작'}
+            {batchBusy
+              ? '시작 중…'
+              : batchLive
+                ? `대기열에 추가${faceSwapPendingCount > 0 ? ` (${faceSwapPendingCount}건)` : ''}`
+                : '자동화 시작'}
           </button>
           {batchJob?.status === 'running' && (
             <button type="button" onClick={() => void pauseBatch()}>
@@ -1445,6 +1785,11 @@ export function LiveHerFaceSwapPanel({
             </button>
           )}
         </div>
+        {faceSwapPendingCount > 0 && (
+          <p className="meta" style={{ marginTop: 6 }}>
+            순차 실행 대기: <strong>{faceSwapPendingCount}</strong>건
+          </p>
+        )}
 
         {batchJob && (
           <div className="meta" style={{ display: 'grid', gap: 4 }}>

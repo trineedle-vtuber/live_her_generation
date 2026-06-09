@@ -102,6 +102,81 @@ class AdultVideoBatchService {
     return Object.keys(this.poseConfig)
   }
 
+  /**
+   * 업로드 1장 + 포즈별 프롬프트로 Wan Spicy I2V 1회 (배치와 동일한 프롬프트 규약).
+   * 결과 mp4 바이너리만 반환 (디스크 저장 없음).
+   */
+  async runSingleUploaded(params: {
+    imageBuffer: Buffer
+    originalName: string
+    mimeHint: string
+    poseName: string
+    prefixPrompt: string
+    wanModel: AdultWanI2vModel
+    duration: number
+    resolution: Wan22BatchResolution | Wan27BatchResolution
+  }): Promise<{ buffer: Buffer; seed: number }> {
+    const poseMeta = this.poseConfig[params.poseName]
+    if (!poseMeta) {
+      throw new Error(`unknown pose: ${params.poseName}`)
+    }
+    const posePrompt = poseMeta.prompt ?? ''
+    const fullPrompt = [params.prefixPrompt, posePrompt]
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .join(', ')
+
+    const ext = extname(params.originalName).toLowerCase()
+    const mimeFromExt =
+      ext === '.png'
+        ? 'image/png'
+        : ext === '.webp'
+          ? 'image/webp'
+          : ext === '.bmp'
+            ? 'image/bmp'
+            : ext === '.jpg' || ext === '.jpeg'
+              ? 'image/jpeg'
+              : null
+    const mime =
+      (params.mimeHint && params.mimeHint.trim().startsWith('image/')
+        ? params.mimeHint
+        : null) ??
+      mimeFromExt ??
+      'image/jpeg'
+    const dataUri = `data:${mime};base64,${params.imageBuffer.toString('base64')}`
+
+    const neg = poseMeta.negativePrompt?.trim()
+
+    const combined =
+      fullPrompt || posePrompt.trim() || params.prefixPrompt.trim() || ''
+
+    const result =
+      params.wanModel === 'wan27'
+        ? await generateWan27I2vSpicy({
+            image: dataUri,
+            prompt: combined,
+            duration: params.duration,
+            resolution: params.resolution as Wan27BatchResolution,
+            seed: null,
+            negativePrompt: neg,
+          })
+        : await generateWan22I2vSpicy({
+            image: dataUri,
+            prompt: combined,
+            duration: params.duration as Wan22BatchDuration,
+            resolution: params.resolution as Wan22BatchResolution,
+            seed: null,
+          })
+
+    const url = result.videoUrls[0]
+    if (!url) throw new Error('upstream returned no video url')
+    const dl = await downloadToBuffer(url)
+    return {
+      buffer: dl.buffer,
+      seed: typeof result.seed === 'number' ? result.seed : 0,
+    }
+  }
+
   private addLog(jobId: string, message: string): void {
     const job = this.jobs.get(jobId)
     if (!job) return
