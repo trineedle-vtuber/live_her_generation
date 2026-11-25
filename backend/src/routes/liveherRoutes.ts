@@ -14,6 +14,7 @@ import {
   getOpenAiBaseUrl,
   getOpenAiImageRequestTimeoutMs,
 } from '../config.js'
+import { parseSeedanceRatio } from '../seedance/seedanceVideoClient.js'
 import { comfyService } from '../comfy/comfyService.js'
 import { comfyManager } from '../comfy/comfyManager.js'
 import { instanceQueueManager } from '../comfy/instanceQueueManager.js'
@@ -236,6 +237,18 @@ function parseWanModel(raw: unknown): AdultWanI2vModel {
   return 'wan22'
 }
 
+function isSeedanceSingleModel(raw: unknown): boolean {
+  const s = String(raw ?? '')
+    .trim()
+    .toLowerCase()
+  return (
+    s === 'seedance' ||
+    s === 'seedance-fast' ||
+    s === 'seedance20' ||
+    s === 'seedance-2.0-fast'
+  )
+}
+
 function parseDurationForModel(
   raw: unknown,
   model: AdultWanI2vModel,
@@ -352,11 +365,18 @@ liveherRouter.get('/adult-video-batch/jobs', (_req, res) => {
 /** 단일 이미지 → Wan Spicy I2V → 성공 시 본문으로 mp4 바이너리, 실패 시 JSON. */
 liveherRouter.post(
   '/adult-video-single/run',
-  upload.single('image'),
+  upload.fields([
+    { name: 'image', maxCount: 1 },
+    { name: 'lastImage', maxCount: 1 },
+  ]),
   async (req, res) => {
     try {
       await adultVideoBatchService.ensurePoseConfig(ADULT_VIDEO_PROMPTS_PATH)
-      const file = req.file
+      const grouped = req.files as
+        | Record<string, Express.Multer.File[]>
+        | undefined
+      const file = grouped?.image?.[0]
+      const lastFile = grouped?.lastImage?.[0]
       if (!file?.buffer) {
         res
           .status(400)
@@ -380,28 +400,89 @@ liveherRouter.post(
         res.status(400).json({ success: false, error: 'prefixPrompt is required' })
         return
       }
-      const wanModel = parseWanModel(req.body?.wanModel)
-      const duration = parseDurationForModel(req.body?.duration, wanModel)
-      const resolutionStr = parseResolutionForModel(req.body?.resolution, wanModel)
-      const resolution =
-        wanModel === 'wan27'
-          ? resolutionStr === '1080p'
-            ? ('1080p' as const)
-            : ('720p' as const)
-          : resolutionStr === '720p'
-            ? ('720p' as const)
-            : ('480p' as const)
 
-      const { buffer, seed } = await adultVideoBatchService.runSingleUploaded({
-        imageBuffer: file.buffer,
-        originalName: file.originalname || 'image.png',
-        mimeHint: file.mimetype ?? '',
-        poseName,
-        prefixPrompt,
-        wanModel,
-        duration,
-        resolution,
-      })
+      const useSeedance = isSeedanceSingleModel(req.body?.wanModel)
+      const durationRaw =
+        typeof req.body?.duration === 'string'
+          ? parseInt(req.body.duration, 10)
+          : Number(req.body?.duration)
+      const lastRaw = req.body?.useLastFrame
+      const useLastFrame = !(
+        lastRaw === false ||
+        lastRaw === 'false' ||
+        lastRaw === '0' ||
+        lastRaw === 'off'
+      )
+
+      let buffer: Buffer
+      let seed: number
+      if (useSeedance) {
+        const negRaw = req.body?.useNegativePrompt
+        const useNegativePrompt =
+          negRaw === true ||
+          negRaw === 'true' ||
+          negRaw === '1' ||
+          negRaw === 'on'
+        const out = await adultVideoBatchService.runSingleSeedanceUploaded({
+          imageBuffer: file.buffer,
+          originalName: file.originalname || 'image.png',
+          mimeHint: file.mimetype ?? '',
+          poseName,
+          prefixPrompt,
+          duration: durationRaw,
+          useLastFrame,
+          useNegativePrompt,
+          ratio: parseSeedanceRatio(req.body?.seedanceRatio),
+        })
+        buffer = out.buffer
+        seed = out.seed
+      } else {
+        const wanModel = parseWanModel(req.body?.wanModel)
+        const duration = parseDurationForModel(req.body?.duration, wanModel)
+        const resolutionStr = parseResolutionForModel(
+          req.body?.resolution,
+          wanModel,
+        )
+        const resolution =
+          wanModel === 'wan27'
+            ? resolutionStr === '1080p'
+              ? ('1080p' as const)
+              : ('720p' as const)
+            : resolutionStr === '720p'
+              ? ('720p' as const)
+              : ('480p' as const)
+
+        const lastSource = String(req.body?.lastFrameSource ?? 'same')
+          .trim()
+          .toLowerCase()
+        const lastIsCustom = lastSource === 'custom'
+        if (wanModel === 'wan22' && useLastFrame && lastIsCustom && !lastFile?.buffer) {
+          res.status(400).json({
+            success: false,
+            error: 'lastImage multipart field required when lastFrameSource=custom',
+          })
+          return
+        }
+        const out = await adultVideoBatchService.runSingleUploaded({
+          imageBuffer: file.buffer,
+          originalName: file.originalname || 'image.png',
+          mimeHint: file.mimetype ?? '',
+          poseName,
+          prefixPrompt,
+          wanModel,
+          duration,
+          resolution,
+          useLastFrame: wanModel === 'wan22' ? useLastFrame : false,
+          lastFrameBuffer:
+            wanModel === 'wan22' && useLastFrame && lastIsCustom
+              ? lastFile?.buffer
+              : undefined,
+          lastFrameOriginalName: lastFile?.originalname,
+          lastFrameMimeHint: lastFile?.mimetype ?? '',
+        })
+        buffer = out.buffer
+        seed = out.seed
+      }
 
       res.setHeader('Content-Type', 'video/mp4')
       res.setHeader('X-Adult-Video-Seed', String(seed))

@@ -429,6 +429,68 @@
   word-break: break-word;
 }
 
+.grok-chat__thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.grok-chat__thumb-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  align-items: flex-start;
+}
+
+.grok-chat__thumb {
+  max-width: 160px;
+  max-height: 160px;
+  object-fit: contain;
+  border-radius: 6px;
+  border: 1px solid #333;
+  background: #111;
+}
+
+.grok-chat__thumb-remove {
+  padding: 0.15rem 0.45rem;
+  font-size: 0.75rem;
+  border-radius: 6px;
+  border: 1px solid #3d4654;
+  background: #252a36;
+  color: #e8eaed;
+  cursor: pointer;
+}
+
+.grok-chat__files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+  align-items: center;
+}
+
+.grok-chat__file-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+.grok-chat__file-chip {
+  display: inline-block;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0.2rem 0.55rem;
+  font-size: 0.8rem;
+  border-radius: 999px;
+  border: 1px solid #3d4654;
+  background: #1b2130;
+  color: #d7deea;
+}
+
 .grok-chat__actions {
   display: flex;
   flex-wrap: wrap;

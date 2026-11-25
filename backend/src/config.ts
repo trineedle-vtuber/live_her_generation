@@ -62,6 +62,18 @@ export function getArkApiKey(): string | undefined {
 }
 
 /**
+ * BytePlus ModelArk 영상 생성(Seedance) 요청 JSON 의 `model` 필드.
+ * 추론 엔드포인트 ID(`ep-…`) 또는 파운데이션 Model ID.
+ */
+export function getSeedanceApiModel(): string {
+  const m = process.env.SEEDANCE_MODEL?.trim()
+  if (!m) {
+    throw new Error('Missing SEEDANCE_MODEL in environment.')
+  }
+  return m
+}
+
+/**
  * SeeDream(및 동일 Ark 이미지 태스크 API) 요청 JSON 의 **`model` 필드**에 넣는 문자열.
  *
  * BytePlus ModelArk 규칙 ([표준 추론 엔드포인트](https://docs.byteplus.com/en/docs/ModelArk/1099522)):

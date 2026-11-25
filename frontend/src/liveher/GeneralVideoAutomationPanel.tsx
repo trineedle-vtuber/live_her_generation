@@ -14,7 +14,6 @@ const AUTOMATION_EMOTIONS = [
 ] as const
 
 type TargetClothing = 'all' | 'clothed' | 'naked'
-type TargetTransition = 'all' | 'same' | 'toneutral'
 
 interface Props {
   presetFields: LiveHerPresetFields
@@ -57,8 +56,10 @@ function fmtPlanned(scanData: Record<string, unknown>): string {
   const nof = filters?.neutralOnlyFirstFrame
   const nofLabel =
     nof === true ? 'true' : nof === false ? 'false' : '(응답 없음·구버전)'
+  const gi = filters?.generateIdle
+  const giLabel = gi === true ? 'true' : gi === false ? 'false' : '—'
   const filterLine = filters
-    ? `필터: neutralOnlyFirstFrame=${nofLabel} · 전환=${String(filters.transition ?? '—')} · 의상=${Array.isArray(filters.clothing) ? filters.clothing.join('/') : '—'} · 감정=${Array.isArray(filters.emotions) ? filters.emotions.join('/') : '—'}`
+    ? `필터: neutralOnlyFirstFrame=${nofLabel} · generateIdle=${giLabel} · 전환=${String(filters.transition ?? '—')} · 의상=${Array.isArray(filters.clothing) ? filters.clothing.join('/') : '—'} · 감정=${Array.isArray(filters.emotions) ? filters.emotions.join('/') : '—'}`
     : ''
   return [
     filterLine,
@@ -82,11 +83,17 @@ export default function GeneralVideoAutomationPanel({ presetFields }: Props) {
   const [idleTargetCount, setIdleTargetCount] = useState(1)
   const [targetClothing, setTargetClothing] =
     useState<TargetClothing>('all')
-  const [targetTransition, setTargetTransition] =
-    useState<TargetTransition>('all')
   const [ignoreExistingOutput, setIgnoreExistingOutput] = useState(false)
+  const [generateIdle, setGenerateIdle] = useState(true)
   const [duration, setDuration] = useState(5)
   const [aspectRatio, setAspectRatio] = useState('9:16')
+  const [speakOnlyEnabled, setSpeakOnlyEnabled] = useState(false)
+  const [speakOnlyClips, setSpeakOnlyClips] = useState(1)
+  const [speakOnlyEmotion, setSpeakOnlyEmotion] = useState<string>('Neutral')
+  const [speakOnlyDuration, setSpeakOnlyDuration] = useState(8)
+  const [speakOnlyClothing, setSpeakOnlyClothing] =
+    useState<TargetClothing>('all')
+  const [speakOnlyHandVariant, setSpeakOnlyHandVariant] = useState(false)
   const [targetEmotions, setTargetEmotions] = useState<readonly string[]>(() => [
     ...AUTOMATION_EMOTIONS,
   ])
@@ -139,9 +146,9 @@ export default function GeneralVideoAutomationPanel({ presetFields }: Props) {
       videosPerClip,
       idleTargetCount,
       targetClothing,
-      targetTransition,
       targetEmotions: [...targetEmotions],
       ignoreExistingOutput,
+      generateIdle,
     }),
     [
       inputPath,
@@ -149,9 +156,9 @@ export default function GeneralVideoAutomationPanel({ presetFields }: Props) {
       videosPerClip,
       idleTargetCount,
       targetClothing,
-      targetTransition,
       targetEmotions,
       ignoreExistingOutput,
+      generateIdle,
     ],
   )
 
@@ -222,9 +229,9 @@ export default function GeneralVideoAutomationPanel({ presetFields }: Props) {
             videosPerClip,
             idleTargetCount,
             targetClothing,
-            targetTransition,
             targetEmotions: [...targetEmotions],
             ignoreExistingOutput,
+            generateIdle,
             endpointIndex: 0,
           },
         ],
@@ -232,9 +239,9 @@ export default function GeneralVideoAutomationPanel({ presetFields }: Props) {
         videosPerClip,
         idleTargetCount,
         targetClothing,
-        targetTransition,
         targetEmotions: [...targetEmotions],
         ignoreExistingOutput,
+        generateIdle,
         outputRootPath: '',
         autoOutputByCharacter: false,
         duration,
@@ -280,10 +287,105 @@ export default function GeneralVideoAutomationPanel({ presetFields }: Props) {
     videosPerClip,
     idleTargetCount,
     targetClothing,
-    targetTransition,
     targetEmotions,
     ignoreExistingOutput,
+    generateIdle,
     duration,
+    aspectRatio,
+    log,
+  ])
+
+  const handleRunSpeakOnly = useCallback(async () => {
+    if (!workspaceReady || !inputPath || !outputPath) {
+      setRunError('캐릭터·스팟을 선택하고, 감정별 이미지·일반 영상 폴더가 있어야 합니다.')
+      return
+    }
+    const prompt = prefixPrompt.trim()
+    if (!prompt) {
+      setRunError('접두 프롬프트를 입력하세요.')
+      return
+    }
+    const clips = Math.max(1, Math.min(5, Number(speakOnlyClips) || 1))
+    const dur = Math.max(1, Math.min(60, Number(speakOnlyDuration) || 8))
+    const emotion = speakOnlyEmotion
+    const handVariant = emotion === 'Neutral' ? speakOnlyHandVariant : false
+    setRunError(null)
+    setBusy(true)
+    try {
+      const overrides = {
+        videosPerClip: clips,
+        idleTargetCount,
+        targetClothing: speakOnlyClothing,
+        targetEmotions: [emotion],
+        ignoreExistingOutput: true,
+        generateIdle: false,
+        speakOnlyEmotion: emotion,
+        speakOnlyHandVariant: handVariant,
+      }
+      const body = {
+        folderPairs: [
+          {
+            inputPath,
+            outputPath,
+            prompt,
+            ...overrides,
+            endpointIndex: 0,
+          },
+        ],
+        prefixPrompt: '',
+        ...overrides,
+        outputRootPath: '',
+        autoOutputByCharacter: false,
+        duration: dur,
+        aspectRatio,
+        watermark: false,
+        endpointIndex: 0,
+      }
+      const { ok, status, data } = await generalVideoAutomationClient.run(body)
+      const rec = pickRecord(data)
+      const err = rec && typeof rec.error === 'string' ? rec.error : null
+      const jobIds = rec && Array.isArray(rec.jobIds) ? rec.jobIds : []
+      const idStrings = jobIds.filter((id): id is string => typeof id === 'string')
+      if (!ok) {
+        throw new Error(err || `실행 실패 HTTP ${status}`)
+      }
+      if (idStrings.length > 0) {
+        setTrackedIds((prev) => Array.from(new Set([...prev, ...idStrings])))
+        for (const id of idStrings) {
+          setJobStatus((s) => ({ ...s, [id]: 'queued' }))
+        }
+      }
+      const queued =
+        rec && typeof rec.queued === 'number' ? rec.queued : idStrings.length
+      const variantLabel =
+        emotion === 'Neutral' ? (handVariant ? ' · hand' : ' · plain') : ''
+      log(
+        `${emotion} speaknatural 전용 큐 등록: 작업 ${String(queued)}개 · jobId ${idStrings.length}개 (${dur}초 · 클립 ${clips}개${variantLabel})`,
+      )
+      if (rec?.noNewJobs === true) {
+        log(String(rec.message ?? '신규 작업 없음'))
+      }
+      if (err && !rec?.success) {
+        throw new Error(err)
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      setRunError(msg)
+      log(`speaknatural 전용 실행 오류: ${msg}`)
+    } finally {
+      setBusy(false)
+    }
+  }, [
+    workspaceReady,
+    inputPath,
+    outputPath,
+    prefixPrompt,
+    speakOnlyClips,
+    speakOnlyDuration,
+    speakOnlyEmotion,
+    speakOnlyClothing,
+    speakOnlyHandVariant,
+    idleTargetCount,
     aspectRatio,
     log,
   ])
@@ -478,21 +580,6 @@ export default function GeneralVideoAutomationPanel({ presetFields }: Props) {
           </select>
         </label>
 
-        <label className="field">
-          <span>전환(speak 대상)</span>
-          <select
-            value={targetTransition}
-            onChange={(e) =>
-              setTargetTransition(e.target.value as TargetTransition)
-            }
-            disabled={busy}
-          >
-            <option value="all">all</option>
-            <option value="same">same</option>
-            <option value="toneutral">toneutral</option>
-          </select>
-        </label>
-
         <div className="field">
           <span>감정 포함 (Neutral 없으면 idle 미생성)</span>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
@@ -509,6 +596,22 @@ export default function GeneralVideoAutomationPanel({ presetFields }: Props) {
             ))}
           </div>
         </div>
+
+        <label
+          className="field"
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}
+        >
+          <input
+            type="checkbox"
+            checked={generateIdle}
+            onChange={(e) => setGenerateIdle(e.target.checked)}
+            disabled={busy || !targetEmotions.includes('Neutral')}
+          />
+          <span>
+            Idle 생성 (Neutral 선택 시) — 끄면 Neutral을 선택해도 idle 영상은 만들지 않고
+            speak/전환만 생성
+          </span>
+        </label>
 
         <label className="field">
           <span>길이(초)</span>
@@ -571,6 +674,119 @@ export default function GeneralVideoAutomationPanel({ presetFields }: Props) {
             }
           >
             {stopBusy ? '중지 요청 중…' : '큐 중지'}
+          </button>
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            gap: '0.5rem',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            marginTop: '0.25rem',
+            paddingTop: '0.5rem',
+            borderTop: '1px solid rgba(255,255,255,0.12)',
+          }}
+        >
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <input
+              type="checkbox"
+              checked={speakOnlyEnabled}
+              onChange={(e) => setSpeakOnlyEnabled(e.target.checked)}
+              disabled={busy || scanning}
+            />
+            <span>speaknatural 전용 큐</span>
+          </label>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <span style={{ fontSize: 12 }}>감정</span>
+            <select
+              value={speakOnlyEmotion}
+              onChange={(e) => setSpeakOnlyEmotion(e.target.value)}
+              disabled={!speakOnlyEnabled || busy || scanning}
+            >
+              {AUTOMATION_EMOTIONS.map((e) => (
+                <option key={e} value={e}>
+                  {e}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <span style={{ fontSize: 12 }}>의상</span>
+            <select
+              value={speakOnlyClothing}
+              onChange={(e) =>
+                setSpeakOnlyClothing(e.target.value as TargetClothing)
+              }
+              disabled={!speakOnlyEnabled || busy || scanning}
+            >
+              <option value="all">all</option>
+              <option value="clothed">clothed</option>
+              <option value="naked">naked</option>
+            </select>
+          </label>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <span style={{ fontSize: 12 }}>손 동작</span>
+            <select
+              value={speakOnlyHandVariant ? 'hand' : 'plain'}
+              onChange={(e) => setSpeakOnlyHandVariant(e.target.value === 'hand')}
+              disabled={
+                !speakOnlyEnabled ||
+                busy ||
+                scanning ||
+                speakOnlyEmotion !== 'Neutral'
+              }
+            >
+              <option value="plain">plain</option>
+              <option value="hand">hand</option>
+            </select>
+          </label>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <span style={{ fontSize: 12 }}>클립 수</span>
+            <select
+              value={speakOnlyClips}
+              onChange={(e) =>
+                setSpeakOnlyClips(
+                  Math.max(1, Math.min(5, Number(e.target.value) || 1)),
+                )
+              }
+              disabled={!speakOnlyEnabled || busy || scanning}
+            >
+              {[1, 2, 3, 4, 5].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <span style={{ fontSize: 12 }}>길이(초)</span>
+            <input
+              type="number"
+              min={1}
+              max={60}
+              value={speakOnlyDuration}
+              onChange={(e) =>
+                setSpeakOnlyDuration(
+                  Math.max(1, Math.min(60, Number(e.target.value) || 8)),
+                )
+              }
+              disabled={!speakOnlyEnabled || busy || scanning}
+              style={{ width: 64 }}
+            />
+          </label>
+          <button
+            type="button"
+            onClick={() => void handleRunSpeakOnly()}
+            disabled={
+              !speakOnlyEnabled ||
+              busy ||
+              scanning ||
+              !inputPath ||
+              !outputPath
+            }
+          >
+            {busy ? '전송 중…' : '전용 큐 등록'}
           </button>
         </div>
 

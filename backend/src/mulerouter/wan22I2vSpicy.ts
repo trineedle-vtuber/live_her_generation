@@ -5,12 +5,13 @@ import { resolveSeedOptional } from './seed.js'
 
 export type Wan22I2vParams = {
   image: string
-  /** Optional end keyframe (URL or data URL). Upstream may expose this ahead of published OpenAPI. */
+  /** Optional last-frame image (URL or data URL). Sent as `last_image`. */
   lastFrame?: string | null
   prompt: string
   duration: 5 | 8
   resolution: '480p' | '720p'
   seed?: number | null
+  negativePrompt?: string
 }
 
 export interface VideoGenerationResult {
@@ -35,7 +36,12 @@ export async function generateWan22I2vSpicy(
 
   const last = params.lastFrame?.trim()
   if (last) {
-    body.last_frame = last
+    body.last_image = last
+  }
+
+  const neg = params.negativePrompt?.trim()
+  if (neg) {
+    body.negative_prompt = neg
   }
 
   const { status, data } = await mulerouterPostJson(WAN22_I2V_SPICY_PATH, body)

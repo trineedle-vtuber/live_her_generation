@@ -23,3 +23,10 @@ export const WAN27_I2V_SPICY_PATH =
 
 /** Wan 2.6 image-to-image (Alibaba via MuleRouter), up to 3 reference images. */
 export const WAN26_IMAGE_PATH = '/vendors/alibaba/v1/wan2.6-image/generation'
+
+/**
+ * W3.0-Pro all-in-one video (CarrotHub via MuleRouter). I2V keyframe mode uses
+ * `first_frame`. Resolution tiers: 1080p / 2k / 4k (no 720p). duration 2–30 or -1.
+ * https://mulerouter.ai/docs/api-reference/endpoint/carrothub/w3.0-video-pro/generation
+ */
+export const W30_VIDEO_PRO_PATH = '/vendors/carrothub/v1/w3.0-video-pro/generation'

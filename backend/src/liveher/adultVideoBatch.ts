@@ -3,6 +3,7 @@ import { extname, join } from 'path'
 import { randomUUID } from 'node:crypto'
 import { generateWan22I2vSpicy } from '../mulerouter/wan22I2vSpicy.js'
 import { generateWan27I2vSpicy } from '../mulerouter/wan27I2vSpicy.js'
+import { generateSeedanceFastI2v } from '../seedance/seedanceVideoClient.js'
 import {
   downloadToBuffer,
   ensureDirectory,
@@ -36,6 +37,31 @@ const VIDEO_IMAGE_EXTS = new Set([
   '.webp',
   '.bmp',
 ])
+
+function bufferToDataUri(params: {
+  imageBuffer: Buffer
+  originalName: string
+  mimeHint: string
+}): string {
+  const ext = extname(params.originalName).toLowerCase()
+  const mimeFromExt =
+    ext === '.png'
+      ? 'image/png'
+      : ext === '.webp'
+        ? 'image/webp'
+        : ext === '.bmp'
+          ? 'image/bmp'
+          : ext === '.jpg' || ext === '.jpeg'
+            ? 'image/jpeg'
+            : null
+  const mime =
+    (params.mimeHint && params.mimeHint.trim().startsWith('image/')
+      ? params.mimeHint
+      : null) ??
+    mimeFromExt ??
+    'image/jpeg'
+  return `data:${mime};base64,${params.imageBuffer.toString('base64')}`
+}
 
 /** 성인용 영상 자동화에서 선택 가능한 MuleRouter Wan I2V 모델. */
 export type AdultWanI2vModel = 'wan22' | 'wan27'
@@ -115,7 +141,92 @@ class AdultVideoBatchService {
     wanModel: AdultWanI2vModel
     duration: number
     resolution: Wan22BatchResolution | Wan27BatchResolution
+    /** Wan 2.2: last_image 사용. */
+    useLastFrame?: boolean
+    /** 있으면 그걸 last_image 로, 없으면 first 와 동일. */
+    lastFrameBuffer?: Buffer
+    lastFrameOriginalName?: string
+    lastFrameMimeHint?: string
   }): Promise<{ buffer: Buffer; seed: number }> {
+    const { dataUri, combined, negativePrompt } = this.prepareSingleUpload(
+      params,
+    )
+    const lastFrame =
+      params.wanModel === 'wan22' && params.useLastFrame
+        ? params.lastFrameBuffer
+          ? bufferToDataUri({
+              imageBuffer: params.lastFrameBuffer,
+              originalName: params.lastFrameOriginalName || 'last.png',
+              mimeHint: params.lastFrameMimeHint ?? '',
+            })
+          : dataUri
+        : null
+
+    const result =
+      params.wanModel === 'wan27'
+        ? await generateWan27I2vSpicy({
+            image: dataUri,
+            prompt: combined,
+            duration: params.duration,
+            resolution: params.resolution as Wan27BatchResolution,
+            seed: null,
+            negativePrompt,
+          })
+        : await generateWan22I2vSpicy({
+            image: dataUri,
+            prompt: combined,
+            duration: params.duration as Wan22BatchDuration,
+            resolution: params.resolution as Wan22BatchResolution,
+            seed: null,
+            lastFrame,
+          })
+
+    const url = result.videoUrls[0]
+    if (!url) throw new Error('upstream returned no video url')
+    const dl = await downloadToBuffer(url)
+    return {
+      buffer: dl.buffer,
+      seed: typeof result.seed === 'number' ? result.seed : 0,
+    }
+  }
+
+  /**
+   * 업로드 1장 → Seedance 2.0 Fast I2V.
+   * `useLastFrame` 이 true면 같은 이미지를 last_frame에도 넣음.
+   * `useNegativePrompt` 가 true면 포즈 JSON negativePrompt를 텍스트에 이어 붙임.
+   * 720p, ratio는 9:16 또는 4:3. watermark=false, generate_audio=false.
+   */
+  async runSingleSeedanceUploaded(params: {
+    imageBuffer: Buffer
+    originalName: string
+    mimeHint: string
+    poseName: string
+    prefixPrompt: string
+    duration: number
+    useLastFrame?: boolean
+    useNegativePrompt?: boolean
+    ratio?: '9:16' | '4:3'
+  }): Promise<{ buffer: Buffer; seed: number }> {
+    const { dataUri, combined, negativePrompt } = this.prepareSingleUpload(params)
+    const { videoUrl } = await generateSeedanceFastI2v({
+      imageDataUri: dataUri,
+      prompt: combined,
+      duration: params.duration,
+      useLastFrame: params.useLastFrame,
+      negativePrompt: params.useNegativePrompt ? negativePrompt : undefined,
+      ratio: params.ratio,
+    })
+    const dl = await downloadToBuffer(videoUrl)
+    return { buffer: dl.buffer, seed: 0 }
+  }
+
+  private prepareSingleUpload(params: {
+    imageBuffer: Buffer
+    originalName: string
+    mimeHint: string
+    poseName: string
+    prefixPrompt: string
+  }): { dataUri: string; combined: string; negativePrompt?: string } {
     const poseMeta = this.poseConfig[params.poseName]
     if (!poseMeta) {
       throw new Error(`unknown pose: ${params.poseName}`)
@@ -126,55 +237,11 @@ class AdultVideoBatchService {
       .filter(Boolean)
       .join(', ')
 
-    const ext = extname(params.originalName).toLowerCase()
-    const mimeFromExt =
-      ext === '.png'
-        ? 'image/png'
-        : ext === '.webp'
-          ? 'image/webp'
-          : ext === '.bmp'
-            ? 'image/bmp'
-            : ext === '.jpg' || ext === '.jpeg'
-              ? 'image/jpeg'
-              : null
-    const mime =
-      (params.mimeHint && params.mimeHint.trim().startsWith('image/')
-        ? params.mimeHint
-        : null) ??
-      mimeFromExt ??
-      'image/jpeg'
-    const dataUri = `data:${mime};base64,${params.imageBuffer.toString('base64')}`
-
-    const neg = poseMeta.negativePrompt?.trim()
-
+    const dataUri = bufferToDataUri(params)
+    const negativePrompt = poseMeta.negativePrompt?.trim() || undefined
     const combined =
       fullPrompt || posePrompt.trim() || params.prefixPrompt.trim() || ''
-
-    const result =
-      params.wanModel === 'wan27'
-        ? await generateWan27I2vSpicy({
-            image: dataUri,
-            prompt: combined,
-            duration: params.duration,
-            resolution: params.resolution as Wan27BatchResolution,
-            seed: null,
-            negativePrompt: neg,
-          })
-        : await generateWan22I2vSpicy({
-            image: dataUri,
-            prompt: combined,
-            duration: params.duration as Wan22BatchDuration,
-            resolution: params.resolution as Wan22BatchResolution,
-            seed: null,
-          })
-
-    const url = result.videoUrls[0]
-    if (!url) throw new Error('upstream returned no video url')
-    const dl = await downloadToBuffer(url)
-    return {
-      buffer: dl.buffer,
-      seed: typeof result.seed === 'number' ? result.seed : 0,
-    }
+    return { dataUri, combined, negativePrompt }
   }
 
   private addLog(jobId: string, message: string): void {

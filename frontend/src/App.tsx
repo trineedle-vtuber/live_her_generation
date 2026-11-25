@@ -645,14 +645,21 @@ function EditPanel() {
 function VideoPanel() {
   const { character, spot } = useWorkspace()
   const [file, setFile] = useState<File | null>(null)
-  const [lastFile, setLastFile] = useState<File | null>(null)
   const [imageUrl, setImageUrl] = useState('')
-  const [lastImageUrl, setLastImageUrl] = useState('')
   const [useUrl, setUseUrl] = useState(false)
   const [prompt, setPrompt] = useState('')
-  const [duration, setDuration] = useState<'5' | '8'>('5')
-  const [resolution, setResolution] = useState<'480p' | '720p'>('480p')
+  const [negativePrompt, setNegativePrompt] = useState('')
+  const [duration, setDuration] = useState(5)
+  const [resolution, setResolution] = useState<'720p' | '1080p'>('720p')
   const [seed, setSeed] = useState('')
+  const [useLastFrame, setUseLastFrame] = useState(true)
+  const [lastFrameSource, setLastFrameSource] = useState<'same' | 'custom'>(
+    'same',
+  )
+  const [lastUseUrl, setLastUseUrl] = useState(false)
+  const [lastFile, setLastFile] = useState<File | null>(null)
+  const [lastImageUrl, setLastImageUrl] = useState('')
+  const [seedanceRatio, setSeedanceRatio] = useState<'9:16' | '4:3'>('9:16')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [videoUrl, setVideoUrl] = useState<string | null>(null)
@@ -665,12 +672,12 @@ function VideoPanel() {
     const wl = formatActivityWorkspaceLabel(character, spot)
     const ws = wl ? { workspaceLabel: wl } : {}
     if (loading) {
-      setActivity('video', { title: 'Wan I2V', phase: 'running', ...ws })
+      setActivity('video', { title: 'Wan 2.7 I2V', phase: 'running', ...ws })
       return
     }
     if (videoUrl) {
       setActivity('video', {
-        title: 'Wan I2V',
+        title: 'Wan 2.7 I2V',
         phase: 'done',
         done: 1,
         total: 1,
@@ -681,37 +688,61 @@ function VideoPanel() {
     }
   }, [loading, videoUrl, character, spot, setActivity])
 
-  async function onSubmit(e: React.FormEvent) {
-    e.preventDefault()
+  async function handleGenerate(
+    model: 'wan22' | 'wan27' | 'wan30' | 'seedance',
+  ) {
     setError(null)
     setVideoUrl(null)
     setRequestId(null)
     setUsedSeed(null)
     setElapsedLabel(null)
+    if (prompt.trim() === '') {
+      setError('모션 프롬프트를 입력하세요.')
+      return
+    }
     setLoading(true)
     let t0 = 0
     try {
       const fd = new FormData()
+      fd.append('model', model)
       fd.append('prompt', prompt)
-      fd.append('duration', duration)
+      if (negativePrompt.trim() !== '')
+        fd.append('negative_prompt', negativePrompt.trim())
+      fd.append('duration', String(duration))
       fd.append('resolution', resolution)
       if (seed.trim() !== '') fd.append('seed', seed.trim())
+      if (model === 'seedance') {
+        fd.append('seedanceRatio', seedanceRatio)
+      }
+      if (model === 'wan22' || model === 'seedance') {
+        fd.append('useLastFrame', useLastFrame ? 'true' : 'false')
+        if (useLastFrame) {
+          fd.append('lastFrameSource', lastFrameSource)
+          if (lastFrameSource === 'custom') {
+            if (lastUseUrl) {
+              if (!lastImageUrl.trim()) {
+                throw new Error('last frame 이미지 URL을 입력하세요.')
+              }
+              fd.append('lastImageUrl', lastImageUrl.trim())
+            } else {
+              if (!lastFile) {
+                throw new Error('last frame 이미지 파일을 선택하세요.')
+              }
+              fd.append('lastImage', lastFile)
+            }
+          }
+        }
+      }
       if (useUrl) {
         if (!imageUrl.trim()) {
           throw new Error('첫 프레임 이미지 URL을 입력하세요.')
         }
         fd.append('imageUrl', imageUrl.trim())
-        if (lastImageUrl.trim() !== '') {
-          fd.append('lastFrameUrl', lastImageUrl.trim())
-        }
       } else {
         if (!file) {
           throw new Error('첫 프레임 이미지 파일을 선택하세요.')
         }
         fd.append('image', file)
-        if (lastFile) {
-          fd.append('last_frame', lastFile)
-        }
       }
 
       t0 = performance.now()
@@ -748,9 +779,9 @@ function VideoPanel() {
 
   return (
     <section className="panel">
-      <form className="form" onSubmit={onSubmit}>
+      <form className="form" onSubmit={(e) => e.preventDefault()}>
         <p className="sub hint" style={{ margin: 0 }}>
-          (레거시) Wan 2.2 Spicy I2V 1회 호출 테스터. 자동 저장 없음 — 일괄 자동화는 「성인용 영상 자동화」 탭을 사용하세요.
+          (레거시) Wan 2.2 / 2.7 Spicy / Seedance 2.0 Fast I2V 1회 호출 테스터. 자동 저장 없음 — 일괄 자동화는 「성인용 영상 자동화」 탭을 사용하세요.
         </p>
         <fieldset className="mode-toggle">
           <legend>첫 프레임 이미지</legend>
@@ -795,27 +826,6 @@ function VideoPanel() {
           </label>
         )}
 
-        {!useUrl ? (
-          <label className="field">
-            <span>마지막 프레임 (선택, 지원 시 upstream에 last_frame으로 전달)</span>
-            <input
-              type="file"
-              accept="image/*"
-              onChange={(e) => setLastFile(e.target.files?.[0] ?? null)}
-            />
-          </label>
-        ) : (
-          <label className="field">
-            <span>마지막 프레임 URL (선택)</span>
-            <input
-              type="url"
-              value={lastImageUrl}
-              onChange={(e) => setLastImageUrl(e.target.value)}
-              placeholder="https://..."
-            />
-          </label>
-        )}
-
         <label className="field">
           <span>모션 프롬프트</span>
           <textarea
@@ -828,14 +838,26 @@ function VideoPanel() {
         </label>
 
         <label className="field">
-          <span>길이 (초)</span>
-          <select
+          <span>네거티브 프롬프트 (선택)</span>
+          <textarea
+            value={negativePrompt}
+            onChange={(e) => setNegativePrompt(e.target.value)}
+            rows={3}
+            placeholder="예: blurry, distorted face, extra limbs"
+          />
+        </label>
+
+        <label className="field">
+          <span>길이 (초, 2~15)</span>
+          <input
+            type="number"
+            min={2}
+            max={15}
             value={duration}
-            onChange={(e) => setDuration(e.target.value as '5' | '8')}
-          >
-            <option value="5">5초</option>
-            <option value="8">8초</option>
-          </select>
+            onChange={(e) =>
+              setDuration(Math.max(2, Math.min(15, Number(e.target.value) || 2)))
+            }
+          />
         </label>
 
         <label className="field">
@@ -843,11 +865,25 @@ function VideoPanel() {
           <select
             value={resolution}
             onChange={(e) =>
-              setResolution(e.target.value as '480p' | '720p')
+              setResolution(e.target.value as '720p' | '1080p')
             }
           >
-            <option value="480p">480p</option>
             <option value="720p">720p</option>
+            <option value="1080p">1080p</option>
+          </select>
+        </label>
+
+        <label className="field">
+          <span>Seedance 비율</span>
+          <select
+            value={seedanceRatio}
+            disabled={loading}
+            onChange={(e) =>
+              setSeedanceRatio(e.target.value === '4:3' ? '4:3' : '9:16')
+            }
+          >
+            <option value="9:16">9:16 (720×1280)</option>
+            <option value="4:3">4:3 (1112×834)</option>
           </select>
         </label>
 
@@ -862,9 +898,131 @@ function VideoPanel() {
           />
         </label>
 
-        <button type="submit" disabled={loading}>
-          {loading ? '생성 중… (시간이 걸릴 수 있음)' : 'Wan-2.2 Spicy I2V'}
-        </button>
+        <p className="sub hint" style={{ margin: 0 }}>
+          2.2는 480p/720p·5/8초, 2.7은 720p/1080p·2~15초 — 선택한 모델에 맞게 자동 보정됩니다.
+          3.0 Prime은 MuleRouter(w3.0-video-pro) 호출이며 720p 선택 시 1080p로 처리, 네거티브 프롬프트는 무시됩니다.
+          Seedance 2.0 Fast는 720p, 무음, 워터마크 없음, 길이 4–15초이며 비율은 9:16 또는 4:3을 고를 수 있습니다.
+        </p>
+
+        <label
+          className="field"
+          style={{ display: 'flex', alignItems: 'center', gap: 8 }}
+        >
+          <input
+            type="checkbox"
+            checked={useLastFrame}
+            disabled={loading}
+            onChange={(e) => setUseLastFrame(e.target.checked)}
+          />
+          <span>Wan 2.2 / Seedance: last frame 사용 (끄면 first frame만)</span>
+        </label>
+
+        {useLastFrame && (
+          <fieldset className="mode-toggle">
+            <legend>Wan 2.2 / Seedance last frame</legend>
+            <label>
+              <input
+                type="radio"
+                name="vlastsrc"
+                checked={lastFrameSource === 'same'}
+                disabled={loading}
+                onChange={() => setLastFrameSource('same')}
+              />
+              첫 프레임과 같은 이미지
+            </label>
+            <label>
+              <input
+                type="radio"
+                name="vlastsrc"
+                checked={lastFrameSource === 'custom'}
+                disabled={loading}
+                onChange={() => setLastFrameSource('custom')}
+              />
+              다른 이미지
+            </label>
+          </fieldset>
+        )}
+
+        {useLastFrame && lastFrameSource === 'custom' && (
+          <>
+            <fieldset className="mode-toggle">
+              <legend>last frame 이미지</legend>
+              <label>
+                <input
+                  type="radio"
+                  name="vlastkind"
+                  checked={!lastUseUrl}
+                  disabled={loading}
+                  onChange={() => setLastUseUrl(false)}
+                />
+                파일
+              </label>
+              <label>
+                <input
+                  type="radio"
+                  name="vlastkind"
+                  checked={lastUseUrl}
+                  disabled={loading}
+                  onChange={() => setLastUseUrl(true)}
+                />
+                URL
+              </label>
+            </fieldset>
+            {!lastUseUrl ? (
+              <label className="field">
+                <span>last frame (필수)</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  disabled={loading}
+                  onChange={(e) => setLastFile(e.target.files?.[0] ?? null)}
+                />
+              </label>
+            ) : (
+              <label className="field">
+                <span>last frame URL (필수)</span>
+                <input
+                  type="url"
+                  value={lastImageUrl}
+                  disabled={loading}
+                  onChange={(e) => setLastImageUrl(e.target.value)}
+                  placeholder="https://..."
+                />
+              </label>
+            )}
+          </>
+        )}
+
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void handleGenerate('wan22')}
+          >
+            {loading ? '생성 중…' : 'Wan-2.2 Spicy I2V'}
+          </button>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void handleGenerate('wan27')}
+          >
+            {loading ? '생성 중…' : 'Wan-2.7 Spicy I2V'}
+          </button>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void handleGenerate('wan30')}
+          >
+            {loading ? '생성 중…' : 'Wan-3.0 Prime I2V'}
+          </button>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void handleGenerate('seedance')}
+          >
+            {loading ? '생성 중…' : 'Seedance 2.0 Fast I2V'}
+          </button>
+        </div>
       </form>
       {error && <p className="err">{error}</p>}
       {requestId && (
@@ -901,19 +1059,104 @@ function VideoPanel() {
   )
 }
 
-type GrokTurn = { role: 'user' | 'assistant'; content: string }
+type GrokAttachedFile = {
+  fileId: string
+  filename: string
+}
 
-const GROK_REFINE_SYSTEM =
-  '이미지 생성·편집용 프롬프트를 사용자 요청에 맞게 다듬어 줘. 불필요한 장황한 설명은 줄이고, 결과 위주로 답해.'
+type GrokTurn = {
+  role: 'user' | 'assistant'
+  content: string
+  images?: string[]
+  files?: GrokAttachedFile[]
+}
+
+type GrokRequestPart =
+  | { type: 'input_text'; text: string }
+  | { type: 'input_image'; image_url: string; detail: 'high' }
+  | { type: 'input_file'; file_id: string; filename?: string }
+
+type GrokRequestMessage = {
+  role: 'system' | 'user' | 'assistant'
+  content: string | GrokRequestPart[]
+}
+
+type GrokAgentInfo = {
+  id: string
+  label: string
+}
+
+const GROK_MAX_ATTACH = 8
+const GROK_MAX_IMAGE_BYTES = 20 * 1024 * 1024
+const GROK_MAX_FILE_BYTES = 64 * 1024 * 1024
+const GROK_DOC_EXT_RE =
+  /\.(json|txt|md|csv|pdf|py|js|jsx|mjs|cjs|ts|tsx|java|html|htm|css|xml|ya?ml|toml|rs|go|c|cc|cpp|h|hpp|sh|sql|log|ini|rtf)$/i
+const GROK_FILE_ACCEPT =
+  'image/jpeg,image/png,.jpg,.jpeg,.png,.json,.txt,.md,.csv,.pdf,.py,.js,.jsx,.ts,.tsx,.java,.html,.css,.xml,.yaml,.yml'
+
+function isGrokImageFile(file: File): boolean {
+  const t = file.type.toLowerCase()
+  if (t === 'image/jpeg' || t === 'image/jpg' || t === 'image/png') return true
+  return /\.(jpe?g|png)$/i.test(file.name)
+}
+
+function isGrokDocFile(file: File): boolean {
+  const t = file.type.toLowerCase()
+  if (
+    t.startsWith('text/') ||
+    t === 'application/json' ||
+    t === 'application/pdf' ||
+    t === 'application/javascript' ||
+    t === 'application/xml' ||
+    t === 'application/yaml' ||
+    t === 'application/x-yaml'
+  ) {
+    return true
+  }
+  return GROK_DOC_EXT_RE.test(file.name)
+}
+
+function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () =>
+      reject(reader.error ?? new Error('이미지를 읽지 못했습니다'))
+    reader.readAsDataURL(file)
+  })
+}
+
+function grokUserContent(
+  text: string,
+  images: string[],
+  files: GrokAttachedFile[] = [],
+): string | GrokRequestPart[] {
+  if (images.length === 0 && files.length === 0) return text
+  const parts: GrokRequestPart[] = [
+    ...images.map((image_url) => ({
+      type: 'input_image' as const,
+      image_url,
+      detail: 'high' as const,
+    })),
+    ...files.map((f) => ({
+      type: 'input_file' as const,
+      file_id: f.fileId,
+      filename: f.filename,
+    })),
+  ]
+  if (text) parts.push({ type: 'input_text', text })
+  return parts
+}
 
 function GrokChatPanel() {
-  const [systemPreset, setSystemPreset] = useState<'none' | 'refine' | 'custom'>(
-    'refine',
-  )
-  const [customSystem, setCustomSystem] = useState('')
+  const [agents, setAgents] = useState<GrokAgentInfo[]>([])
+  const [agentId, setAgentId] = useState('')
   const [model, setModel] = useState('')
   const [turns, setTurns] = useState<GrokTurn[]>([])
   const [input, setInput] = useState('')
+  const [pendingImages, setPendingImages] = useState<string[]>([])
+  const [pendingFiles, setPendingFiles] = useState<GrokAttachedFile[]>([])
+  const [uploadingFiles, setUploadingFiles] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [lastMeta, setLastMeta] = useState<{
@@ -922,32 +1165,139 @@ function GrokChatPanel() {
   } | null>(null)
   const [elapsedLabel, setElapsedLabel] = useState<string | null>(null)
 
-  function systemContentForRequest(): string | null {
-    if (systemPreset === 'none') return null
-    if (systemPreset === 'refine') return GROK_REFINE_SYSTEM
-    const t = customSystem.trim()
-    return t !== '' ? t : null
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      try {
+        const res = await fetch('/api/grok-agents', { cache: 'no-store' })
+        const data = (await res.json()) as {
+          error?: string
+          agents?: GrokAgentInfo[]
+        }
+        if (!res.ok) {
+          throw new Error(data.error ?? res.statusText)
+        }
+        if (!cancelled) setAgents(Array.isArray(data.agents) ? data.agents : [])
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : '에이전트 목록을 불러오지 못했습니다')
+        }
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  async function addAttachFiles(files: FileList | File[]) {
+    const list = Array.from(files)
+    const images: File[] = []
+    const docs: File[] = []
+    for (const file of list) {
+      if (isGrokImageFile(file)) {
+        if (file.size > GROK_MAX_IMAGE_BYTES) {
+          setError(`이미지 한 장은 20MB를 넘을 수 없습니다: ${file.name}`)
+          return
+        }
+        images.push(file)
+        continue
+      }
+      if (isGrokDocFile(file)) {
+        if (file.size > GROK_MAX_FILE_BYTES) {
+          setError(`파일 한 개는 64MB를 넘을 수 없습니다: ${file.name}`)
+          return
+        }
+        docs.push(file)
+        continue
+      }
+      setError(
+        `지원하지 않는 파일입니다: ${file.name} (jpg/png 또는 json/txt/md/pdf/csv 등)`,
+      )
+      return
+    }
+
+    const used = pendingImages.length + pendingFiles.length
+    if (used + images.length + docs.length > GROK_MAX_ATTACH) {
+      setError(`첨부는 최대 ${GROK_MAX_ATTACH}개입니다.`)
+      return
+    }
+
+    const nextImages: string[] = []
+    for (const file of images) {
+      nextImages.push(await fileToDataUrl(file))
+    }
+
+    let nextFiles: GrokAttachedFile[] = []
+    if (docs.length > 0) {
+      setUploadingFiles(true)
+      try {
+        const fd = new FormData()
+        for (const d of docs) fd.append('files', d)
+        const res = await fetch('/api/grok-files', {
+          method: 'POST',
+          body: fd,
+          cache: 'no-store',
+        })
+        const data = (await res.json()) as {
+          error?: string
+          files?: Array<{ id?: string; filename?: string }>
+        }
+        if (!res.ok) {
+          throw new Error(data.error ?? res.statusText)
+        }
+        nextFiles = (data.files ?? [])
+          .filter((f): f is { id: string; filename?: string } => typeof f.id === 'string')
+          .map((f, i) => ({
+            fileId: f.id,
+            filename: f.filename || docs[i]?.name || 'file',
+          }))
+        if (nextFiles.length === 0) {
+          throw new Error('파일 업로드 결과가 비어 있습니다.')
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : '파일 업로드 실패')
+        setUploadingFiles(false)
+        return
+      } finally {
+        setUploadingFiles(false)
+      }
+    }
+
+    setError(null)
+    if (nextImages.length > 0) {
+      setPendingImages((prev) => [...prev, ...nextImages].slice(0, GROK_MAX_ATTACH))
+    }
+    if (nextFiles.length > 0) {
+      setPendingFiles((prev) => [...prev, ...nextFiles].slice(0, GROK_MAX_ATTACH))
+    }
   }
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault()
     const text = input.trim()
-    if (!text || loading) return
+    if (
+      (!text && pendingImages.length === 0 && pendingFiles.length === 0) ||
+      loading ||
+      uploadingFiles
+    ) {
+      return
+    }
     setError(null)
     setLastMeta(null)
     setElapsedLabel(null)
     setLoading(true)
     const t0 = performance.now()
-    const sys = systemContentForRequest()
-    const messages: Array<{
-      role: 'system' | 'user' | 'assistant'
-      content: string
-    }> = []
-    if (sys) messages.push({ role: 'system', content: sys })
+    const messages: GrokRequestMessage[] = []
     for (const t of turns) {
-      messages.push({ role: t.role, content: t.content })
+      messages.push({
+        role: t.role,
+        content: grokUserContent(t.content, t.images ?? [], t.files ?? []),
+      })
     }
-    messages.push({ role: 'user', content: text })
+    messages.push({
+      role: 'user',
+      content: grokUserContent(text, pendingImages, pendingFiles),
+    })
 
     try {
       const res = await fetch('/api/grok-chat', {
@@ -956,6 +1306,7 @@ function GrokChatPanel() {
         body: JSON.stringify({
           messages,
           ...(model.trim() !== '' ? { model: model.trim() } : {}),
+          ...(agentId.trim() !== '' ? { agent: agentId.trim() } : {}),
         }),
         cache: 'no-store',
       })
@@ -974,10 +1325,17 @@ function GrokChatPanel() {
       }
       setTurns((prev) => [
         ...prev,
-        { role: 'user', content: text },
+        {
+          role: 'user',
+          content: text,
+          images: pendingImages.length > 0 ? pendingImages : undefined,
+          files: pendingFiles.length > 0 ? pendingFiles : undefined,
+        },
         { role: 'assistant', content: reply },
       ])
       setInput('')
+      setPendingImages([])
+      setPendingFiles([])
       setLastMeta({
         model: data.model ?? '',
         finishReason:
@@ -997,36 +1355,26 @@ function GrokChatPanel() {
     <section className="panel grok-chat">
       <form className="form" onSubmit={onSubmit}>
         <label className="field">
-          <span>시스템 프리셋</span>
+          <span>에이전트</span>
           <select
-            value={systemPreset}
-            onChange={(e) =>
-              setSystemPreset(e.target.value as 'none' | 'refine' | 'custom')
-            }
+            value={agentId}
+            onChange={(e) => setAgentId(e.target.value)}
           >
-            <option value="none">없음</option>
-            <option value="refine">프롬프트 다듬기 (이미지용)</option>
-            <option value="custom">직접 입력</option>
+            <option value=""></option>
+            {agents.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.label}
+              </option>
+            ))}
           </select>
         </label>
-        {systemPreset === 'custom' && (
-          <label className="field">
-            <span>커스텀 시스템 메시지</span>
-            <textarea
-              value={customSystem}
-              onChange={(e) => setCustomSystem(e.target.value)}
-              rows={3}
-              placeholder="모델 역할·톤 등"
-            />
-          </label>
-        )}
         <label className="field">
           <span>모델 (선택, 비우면 서버 기본값)</span>
           <input
             type="text"
             value={model}
             onChange={(e) => setModel(e.target.value)}
-            placeholder="예: grok-4-0709"
+            placeholder="예: grok-4.7"
           />
         </label>
 
@@ -1048,11 +1396,92 @@ function GrokChatPanel() {
                 <span className="grok-chat__role">
                   {t.role === 'user' ? '나' : 'Grok'}
                 </span>
-                <pre className="grok-chat__text">{t.content}</pre>
+                {t.images && t.images.length > 0 && (
+                  <div className="grok-chat__thumbs">
+                    {t.images.map((src, idx) => (
+                      <img
+                        key={`${i}-img-${idx}`}
+                        src={src}
+                        alt={`첨부 ${idx + 1}`}
+                        className="grok-chat__thumb"
+                      />
+                    ))}
+                  </div>
+                )}
+                {t.files && t.files.length > 0 && (
+                  <div className="grok-chat__files">
+                    {t.files.map((f) => (
+                      <span key={`${i}-file-${f.fileId}`} className="grok-chat__file-chip">
+                        {f.filename}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {t.content ? (
+                  <pre className="grok-chat__text">{t.content}</pre>
+                ) : null}
               </div>
             ))
           )}
         </div>
+
+        <label className="field">
+          <span>
+            첨부 (이미지 jpg/png · 파일 json/txt/md/pdf/csv 등, 최대 8개)
+          </span>
+          <input
+            type="file"
+            accept={GROK_FILE_ACCEPT}
+            multiple
+            disabled={loading || uploadingFiles}
+            onChange={(e) => {
+              const files = e.target.files
+              if (files && files.length > 0) {
+                void addAttachFiles(files)
+              }
+              e.target.value = ''
+            }}
+          />
+        </label>
+        {pendingImages.length > 0 && (
+          <div className="grok-chat__thumbs">
+            {pendingImages.map((src, idx) => (
+              <div key={`pending-${idx}`} className="grok-chat__thumb-wrap">
+                <img src={src} alt={`첨부 ${idx + 1}`} className="grok-chat__thumb" />
+                <button
+                  type="button"
+                  className="grok-chat__thumb-remove"
+                  disabled={loading}
+                  onClick={() =>
+                    setPendingImages((prev) => prev.filter((_, i) => i !== idx))
+                  }
+                >
+                  제거
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        {pendingFiles.length > 0 && (
+          <div className="grok-chat__files">
+            {pendingFiles.map((f, idx) => (
+              <div key={`pending-file-${f.fileId}`} className="grok-chat__file-wrap">
+                <span className="grok-chat__file-chip">{f.filename}</span>
+                <button
+                  type="button"
+                  className="grok-chat__thumb-remove"
+                  disabled={loading}
+                  onClick={() =>
+                    setPendingFiles((prev) => prev.filter((_, i) => i !== idx))
+                  }
+                >
+                  제거
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        {uploadingFiles && <p className="meta">파일 업로드 중…</p>}
 
         <label className="field">
           <span>메시지</span>
@@ -1060,21 +1489,38 @@ function GrokChatPanel() {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             rows={3}
-            placeholder="질문이나 프롬프트 초안…"
+            placeholder="질문이나 프롬프트 초안… 이미지나 파일만 보내도 됩니다."
             disabled={loading}
           />
         </label>
 
         <div className="grok-chat__actions">
-          <button type="submit" disabled={loading || !input.trim()}>
-            {loading ? '전송 중…' : '보내기'}
+          <button
+            type="submit"
+            disabled={
+              loading ||
+              uploadingFiles ||
+              (!input.trim() &&
+                pendingImages.length === 0 &&
+                pendingFiles.length === 0)
+            }
+          >
+            {loading ? '전송 중…' : uploadingFiles ? '업로드 중…' : '보내기'}
           </button>
           <button
             type="button"
             className="grok-chat__clear"
-            disabled={loading || turns.length === 0}
+            disabled={
+              loading ||
+              uploadingFiles ||
+              (turns.length === 0 &&
+                pendingImages.length === 0 &&
+                pendingFiles.length === 0)
+            }
             onClick={() => {
               setTurns([])
+              setPendingImages([])
+              setPendingFiles([])
               setLastMeta(null)
               setError(null)
             }}

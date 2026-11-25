@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { runAdultVideoSingle } from '../api/adultVideoSingleClient'
 import type { AdultWanI2vModel } from '../api/adultVideoBatchClient'
+
+type AdultSingleI2vModel = AdultWanI2vModel | 'seedance'
 import { useWorkspace } from '../context/WorkspaceContext'
 import {
   useLiveHerActivity,
@@ -36,7 +38,16 @@ export default function AdultVideoSinglePanel({ presetFields }: Props) {
     }
   }
 
-  const [wanModel, setWanModel] = useState<AdultWanI2vModel>('wan27')
+  const [wanModel, setWanModel] = useState<AdultSingleI2vModel>('wan27')
+  const [useLastFrame, setUseLastFrame] = useState(true)
+  const [lastFrameSource, setLastFrameSource] = useState<'same' | 'custom'>(
+    'same',
+  )
+  const [lastImageFile, setLastImageFile] = useState<File | null>(null)
+  const [useNegativePrompt, setUseNegativePrompt] = useState(false)
+  const [seedanceRatio, setSeedanceRatio] = useState<'9:16' | '4:3'>(
+    '9:16',
+  )
   const [duration, setDuration] = useState<number>(5)
   const [resolution, setResolution] = useState<'480p' | '720p' | '1080p'>(
     '720p',
@@ -56,6 +67,16 @@ export default function AdultVideoSinglePanel({ presetFields }: Props) {
       if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl)
     }
   }, [imagePreviewUrl])
+
+  const lastImagePreviewUrl = useMemo(
+    () => (lastImageFile ? URL.createObjectURL(lastImageFile) : null),
+    [lastImageFile],
+  )
+  useEffect(() => {
+    return () => {
+      if (lastImagePreviewUrl) URL.revokeObjectURL(lastImagePreviewUrl)
+    }
+  }, [lastImagePreviewUrl])
 
   const [videoBlobUrl, setVideoBlobUrl] = useState<string | null>(null)
   const [videoSeedLabel, setVideoSeedLabel] = useState<string | null>(null)
@@ -168,6 +189,23 @@ export default function AdultVideoSinglePanel({ presetFields }: Props) {
     fd.append('wanModel', wanModel)
     fd.append('duration', String(duration))
     fd.append('resolution', resolution)
+    if (wanModel === 'seedance' || wanModel === 'wan22') {
+      fd.append('useLastFrame', useLastFrame ? 'true' : 'false')
+    }
+    if (wanModel === 'wan22' && useLastFrame) {
+      fd.append('lastFrameSource', lastFrameSource)
+      if (lastFrameSource === 'custom') {
+        if (!lastImageFile) {
+          setError('last frame 이미지를 선택하세요.')
+          return
+        }
+        fd.append('lastImage', lastImageFile)
+      }
+    }
+    if (wanModel === 'seedance') {
+      fd.append('useNegativePrompt', useNegativePrompt ? 'true' : 'false')
+      fd.append('seedanceRatio', seedanceRatio)
+    }
 
     setBusy(true)
     setElapsedLabel(null)
@@ -193,6 +231,11 @@ export default function AdultVideoSinglePanel({ presetFields }: Props) {
     poseName,
     prefixPrompt,
     resolution,
+    useLastFrame,
+    lastFrameSource,
+    lastImageFile,
+    useNegativePrompt,
+    seedanceRatio,
     videoBlobUrl,
     wanModel,
   ])
@@ -201,9 +244,11 @@ export default function AdultVideoSinglePanel({ presetFields }: Props) {
     <section className="panel">
       <p className="sub hint" style={{ margin: 0 }}>
         업로드한 <strong>이미지 1장</strong>으로 Wan <strong>2.2 Spicy</strong> /{' '}
-        <strong>2.7 Spicy</strong> I2V를 1회 호출합니다 (
-        <code>adult-video-prompts.json</code> 포즈 프롬프트). 디스크에 자동 저장하지
-        않으며, 아래에서 바로 재생·다운로드할 수 있습니다. 랜덤 시드는 서버가 정합니다.
+        <strong>2.7 Spicy</strong> 또는 BytePlus <strong>Seedance 2.0 Fast</strong> I2V를
+        1회 호출합니다 (<code>adult-video-prompts.json</code> 포즈 프롬프트). Seedance는
+        720p, 무음, 워터마크 없음이며 비율은 9:16 또는 4:3을 고를 수 있습니다. Wan 2.2와 Seedance는 last
+        frame에 같은 이미지를 넣을지 토글로 선택할 수 있습니다. 디스크에 자동 저장하지
+        않으며, 아래에서 바로 재생·다운로드할 수 있습니다.
       </p>
 
       <div className="form" style={{ marginTop: '0.75rem' }}>
@@ -275,9 +320,12 @@ export default function AdultVideoSinglePanel({ presetFields }: Props) {
             value={wanModel}
             disabled={busy}
             onChange={(e) => {
-              const m = e.target.value as AdultWanI2vModel
+              const m = e.target.value as AdultSingleI2vModel
               setWanModel(m)
-              if (m === 'wan27') {
+              if (m === 'seedance') {
+                setResolution('720p')
+                setDuration((prev) => Math.max(4, Math.min(15, prev)))
+              } else if (m === 'wan27') {
                 setResolution((prev) =>
                   prev === '480p' ? '720p' : prev,
                 )
@@ -294,6 +342,7 @@ export default function AdultVideoSinglePanel({ presetFields }: Props) {
           >
             <option value="wan22">2.2 Spicy</option>
             <option value="wan27">2.7 Spicy</option>
+            <option value="seedance">Seedance 2.0 Fast</option>
           </select>
         </label>
 
@@ -313,15 +362,16 @@ export default function AdultVideoSinglePanel({ presetFields }: Props) {
           ) : (
             <input
               type="number"
-              min={2}
+              min={wanModel === 'seedance' ? 4 : 2}
               max={15}
               value={duration}
               disabled={busy}
               onChange={(e) => {
                 const n = Number(e.target.value)
+                const min = wanModel === 'seedance' ? 4 : 2
                 setDuration(
                   Number.isFinite(n)
-                    ? Math.max(2, Math.min(15, Math.floor(n)))
+                    ? Math.max(min, Math.min(15, Math.floor(n)))
                     : 5,
                 )
               }}
@@ -331,7 +381,20 @@ export default function AdultVideoSinglePanel({ presetFields }: Props) {
 
         <label className="field">
           <span>해상도</span>
-          {wanModel === 'wan22' ? (
+          {wanModel === 'seedance' ? (
+            <select
+              value={seedanceRatio}
+              disabled={busy}
+              onChange={(e) =>
+                setSeedanceRatio(
+                  e.target.value === '4:3' ? '4:3' : '9:16',
+                )
+              }
+            >
+              <option value="9:16">720p · 9:16 (720×1280)</option>
+              <option value="4:3">720p · 4:3 (1112×834)</option>
+            </select>
+          ) : wanModel === 'wan22' ? (
             <select
               value={resolution === '1080p' ? '720p' : resolution}
               disabled={busy}
@@ -357,6 +420,101 @@ export default function AdultVideoSinglePanel({ presetFields }: Props) {
             </select>
           )}
         </label>
+
+        {(wanModel === 'seedance' || wanModel === 'wan22') && (
+          <label
+            className="field"
+            style={{ display: 'flex', alignItems: 'center', gap: 8 }}
+          >
+            <input
+              type="checkbox"
+              checked={useLastFrame}
+              disabled={busy}
+              onChange={(e) => setUseLastFrame(e.target.checked)}
+            />
+            <span>
+              {wanModel === 'wan22'
+                ? 'last frame 사용 (끄면 first frame만)'
+                : 'last frame에 같은 이미지 넣기 (끄면 first frame만 사용)'}
+            </span>
+          </label>
+        )}
+
+        {wanModel === 'wan22' && useLastFrame && (
+          <fieldset className="mode-toggle">
+            <legend>Wan 2.2 last frame</legend>
+            <label>
+              <input
+                type="radio"
+                name="adult-last-src"
+                checked={lastFrameSource === 'same'}
+                disabled={busy}
+                onChange={() => setLastFrameSource('same')}
+              />
+              첫 프레임과 같은 이미지
+            </label>
+            <label>
+              <input
+                type="radio"
+                name="adult-last-src"
+                checked={lastFrameSource === 'custom'}
+                disabled={busy}
+                onChange={() => setLastFrameSource('custom')}
+              />
+              다른 이미지
+            </label>
+          </fieldset>
+        )}
+
+        {wanModel === 'wan22' && useLastFrame && lastFrameSource === 'custom' && (
+          <>
+            <label className="field">
+              <span>last frame 이미지</span>
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/bmp"
+                disabled={busy}
+                onChange={(e) => {
+                  setLastImageFile(e.target.files?.[0] ?? null)
+                  setError(null)
+                }}
+              />
+            </label>
+            {lastImagePreviewUrl && (
+              <div className="field" style={{ marginTop: '0.5rem' }}>
+                <span className="meta">last frame 미리보기</span>
+                <img
+                  src={lastImagePreviewUrl}
+                  alt="last frame"
+                  style={{
+                    maxWidth: 320,
+                    maxHeight: 320,
+                    objectFit: 'contain',
+                    borderRadius: 6,
+                    border: '1px solid #333',
+                  }}
+                />
+              </div>
+            )}
+          </>
+        )}
+
+        {wanModel === 'seedance' && (
+          <label
+            className="field"
+            style={{ display: 'flex', alignItems: 'center', gap: 8 }}
+          >
+            <input
+              type="checkbox"
+              checked={useNegativePrompt}
+              disabled={busy}
+              onChange={(e) => setUseNegativePrompt(e.target.checked)}
+            />
+            <span>
+              네거티브 프롬프트 넣기 (포즈 JSON의 negativePrompt를 텍스트에 이어 붙임)
+            </span>
+          </label>
+        )}
 
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
           <button

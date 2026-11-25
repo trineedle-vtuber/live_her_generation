@@ -15,11 +15,28 @@ import {
 } from './mulerouter/zImageSpicy.js'
 import { generateWan26Image } from './mulerouter/wan26Image.js'
 import { generateWan22I2vSpicy } from './mulerouter/wan22I2vSpicy.js'
-import { postGrokChat, type GrokChatMessage } from './grok/chat.js'
+import { generateWan27I2vSpicy } from './mulerouter/wan27I2vSpicy.js'
+import { generateW30VideoProI2v } from './mulerouter/w30VideoPro.js'
+import {
+  generateSeedanceFastI2v,
+  parseSeedanceRatio,
+} from './seedance/seedanceVideoClient.js'
+import {
+  postGrokChat,
+  type GrokChatMessage,
+  type GrokContentPart,
+} from './grok/chat.js'
+import { uploadXaiFile } from './grok/files.js'
+import { listGrokAgents, readGrokAgent } from './grok/agents.js'
 
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024 },
+})
+
+const grokFileUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 64 * 1024 * 1024, files: 8 },
 })
 
 const app = express()
@@ -41,14 +58,161 @@ function parseOptionalSeed(raw: unknown): number | undefined {
 
 const GROK_MAX_MESSAGES = 100
 const GROK_MAX_TOTAL_CHARS = 50_000
+const GROK_MAX_IMAGES = 8
+const GROK_MAX_FILES = 8
+const GROK_MAX_IMAGE_CHARS = 28_000_000
+const GROK_FILE_ID_RE = /^[A-Za-z0-9._:-]{4,200}$/
 const GROK_ALLOWED_ROLES = new Set<GrokChatMessage['role']>([
   'system',
   'user',
   'assistant',
 ])
 
+function parseGrokImageUrl(raw: unknown): string | null {
+  if (typeof raw === 'string' && raw.trim()) return raw.trim()
+  if (raw && typeof raw === 'object') {
+    const u = (raw as { url?: unknown }).url
+    if (typeof u === 'string' && u.trim()) return u.trim()
+  }
+  return null
+}
+
+function isAllowedGrokImageUrl(url: string): boolean {
+  if (/^https?:\/\//i.test(url)) return true
+  return /^data:image\/(jpeg|jpg|png);base64,/i.test(url)
+}
+
+function parseGrokContent(
+  content: unknown,
+  index: number,
+):
+  | { ok: true; content: string | GrokContentPart[]; textChars: number }
+  | { ok: false; error: string } {
+  if (typeof content === 'string') {
+    return { ok: true, content, textChars: content.length }
+  }
+  if (!Array.isArray(content) || content.length === 0) {
+    return {
+      ok: false,
+      error: `messages[${index}].content must be a string or a non-empty array`,
+    }
+  }
+
+  const parts: GrokContentPart[] = []
+  let textChars = 0
+  let imageCount = 0
+  let fileCount = 0
+  for (let j = 0; j < content.length; j++) {
+    const part = content[j]
+    if (typeof part !== 'object' || part === null) {
+      return {
+        ok: false,
+        error: `messages[${index}].content[${j}] must be an object`,
+      }
+    }
+    const rec = part as Record<string, unknown>
+    const type = rec.type
+    if (type === 'input_text' || type === 'text') {
+      if (typeof rec.text !== 'string') {
+        return {
+          ok: false,
+          error: `messages[${index}].content[${j}].text must be a string`,
+        }
+      }
+      textChars += rec.text.length
+      parts.push({ type: 'input_text', text: rec.text })
+      continue
+    }
+    if (type === 'input_image' || type === 'image_url') {
+      const imageUrl = parseGrokImageUrl(rec.image_url ?? rec.url)
+      if (!imageUrl) {
+        return {
+          ok: false,
+          error: `messages[${index}].content[${j}] needs image_url`,
+        }
+      }
+      if (!isAllowedGrokImageUrl(imageUrl)) {
+        return {
+          ok: false,
+          error: `messages[${index}].content[${j}].image_url must be http(s) or jpeg/png data URL`,
+        }
+      }
+      if (imageUrl.length > GROK_MAX_IMAGE_CHARS) {
+        return {
+          ok: false,
+          error: `messages[${index}].content[${j}] image exceeds 20MiB`,
+        }
+      }
+      imageCount += 1
+      if (imageCount > GROK_MAX_IMAGES) {
+        return {
+          ok: false,
+          error: `At most ${GROK_MAX_IMAGES} images allowed`,
+        }
+      }
+      const detailRaw = rec.detail
+      const detail =
+        detailRaw === 'low' || detailRaw === 'auto' || detailRaw === 'high'
+          ? detailRaw
+          : 'high'
+      parts.push({ type: 'input_image', image_url: imageUrl, detail })
+      continue
+    }
+    if (type === 'input_file') {
+      const fileId =
+        typeof rec.file_id === 'string' && rec.file_id.trim()
+          ? rec.file_id.trim()
+          : ''
+      const fileUrl =
+        typeof rec.file_url === 'string' && rec.file_url.trim()
+          ? rec.file_url.trim()
+          : ''
+      if (!fileId && !fileUrl) {
+        return {
+          ok: false,
+          error: `messages[${index}].content[${j}] needs file_id or file_url`,
+        }
+      }
+      if (fileId && !GROK_FILE_ID_RE.test(fileId)) {
+        return {
+          ok: false,
+          error: `messages[${index}].content[${j}].file_id is invalid`,
+        }
+      }
+      if (fileUrl && !/^https?:\/\//i.test(fileUrl)) {
+        return {
+          ok: false,
+          error: `messages[${index}].content[${j}].file_url must be http(s)`,
+        }
+      }
+      fileCount += 1
+      if (fileCount > GROK_MAX_FILES) {
+        return {
+          ok: false,
+          error: `At most ${GROK_MAX_FILES} files allowed`,
+        }
+      }
+      const filename =
+        typeof rec.filename === 'string' && rec.filename.trim()
+          ? rec.filename.trim()
+          : undefined
+      parts.push(
+        fileId
+          ? { type: 'input_file', file_id: fileId, filename }
+          : { type: 'input_file', file_url: fileUrl, filename },
+      )
+      continue
+    }
+    return {
+      ok: false,
+      error: `messages[${index}].content[${j}].type must be input_text, input_image, or input_file`,
+    }
+  }
+  return { ok: true, content: parts, textChars }
+}
+
 function parseGrokRequestBody(body: unknown):
-  | { ok: true; messages: GrokChatMessage[]; model?: string }
+  | { ok: true; messages: GrokChatMessage[]; model?: string; agent?: string }
   | { ok: false; error: string } {
   if (typeof body !== 'object' || body === null) {
     return { ok: false, error: 'Invalid JSON body' }
@@ -74,24 +238,25 @@ function parseGrokRequestBody(body: unknown):
     }
     const rec = m as Record<string, unknown>
     const role = rec.role
-    const content = rec.content
     if (typeof role !== 'string' || !GROK_ALLOWED_ROLES.has(role as GrokChatMessage['role'])) {
       return {
         ok: false,
         error: `messages[${i}].role must be system, user, or assistant`,
       }
     }
-    if (typeof content !== 'string') {
-      return { ok: false, error: `messages[${i}].content must be a string` }
-    }
-    totalChars += content.length
+    const parsedContent = parseGrokContent(rec.content, i)
+    if (!parsedContent.ok) return parsedContent
+    totalChars += parsedContent.textChars
     if (totalChars > GROK_MAX_TOTAL_CHARS) {
       return {
         ok: false,
         error: `Total message length exceeds ${GROK_MAX_TOTAL_CHARS} characters`,
       }
     }
-    messages.push({ role: role as GrokChatMessage['role'], content })
+    messages.push({
+      role: role as GrokChatMessage['role'],
+      content: parsedContent.content,
+    })
   }
 
   const modelRaw = o.model
@@ -100,7 +265,13 @@ function parseGrokRequestBody(body: unknown):
       ? modelRaw.trim()
       : undefined
 
-  return { ok: true, messages, model }
+  const agentRaw = o.agent
+  const agent =
+    typeof agentRaw === 'string' && agentRaw.trim() !== ''
+      ? agentRaw.trim()
+      : undefined
+
+  return { ok: true, messages, model, agent }
 }
 
 app.post('/api/generate', async (req, res) => {
@@ -303,6 +474,67 @@ app.post(
   },
 )
 
+app.post(
+  '/api/grok-files',
+  (req, res, next) => {
+    grokFileUpload.array('files', 8)(req, res, (err) => {
+      if (!err) {
+        next()
+        return
+      }
+      if (err instanceof multer.MulterError) {
+        res.status(400).json({
+          error:
+            err.code === 'LIMIT_FILE_SIZE'
+              ? 'File exceeds 64MB'
+              : err.message,
+        })
+        return
+      }
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Upload failed',
+      })
+    })
+  },
+  async (req, res) => {
+    try {
+      const files = req.files
+      if (!Array.isArray(files) || files.length === 0) {
+        res.status(400).json({ error: 'files is required' })
+        return
+      }
+      const uploaded = []
+      for (const f of files) {
+        uploaded.push(
+          await uploadXaiFile({
+            buffer: f.buffer,
+            filename: f.originalname || 'upload.bin',
+            contentType: f.mimetype,
+          }),
+        )
+      }
+      res.json({ files: uploaded })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Unknown error'
+      if (msg.includes('Missing XAI_API_KEY')) {
+        res.status(503).json({ error: 'Grok is not configured (missing XAI_API_KEY)' })
+        return
+      }
+      res.status(502).json({ error: msg })
+    }
+  },
+)
+
+app.get('/api/grok-agents', async (_req, res) => {
+  try {
+    const agents = await listGrokAgents()
+    res.json({ agents })
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : 'Unknown error'
+    res.status(500).json({ error: msg })
+  }
+})
+
 app.post('/api/grok-chat', async (req, res) => {
   try {
     const parsed = parseGrokRequestBody(req.body)
@@ -311,7 +543,16 @@ app.post('/api/grok-chat', async (req, res) => {
       return
     }
 
-    const result = await postGrokChat(parsed.messages, parsed.model)
+    let messages = parsed.messages
+    if (parsed.agent) {
+      const agentPrompt = await readGrokAgent(parsed.agent)
+      messages = [
+        { role: 'system', content: agentPrompt },
+        ...messages.filter((m) => m.role !== 'system'),
+      ]
+    }
+
+    const result = await postGrokChat(messages, parsed.model)
     res.json({
       reply: result.reply,
       model: result.model,
@@ -331,7 +572,7 @@ app.post(
   '/api/video',
   upload.fields([
     { name: 'image', maxCount: 1 },
-    { name: 'last_frame', maxCount: 1 },
+    { name: 'lastImage', maxCount: 1 },
   ]),
   async (req, res) => {
     try {
@@ -343,14 +584,16 @@ app.post(
 
       const imageUrlField =
         typeof req.body?.imageUrl === 'string' ? req.body.imageUrl.trim() : ''
-      const lastFrameUrlField =
-        typeof req.body?.lastFrameUrl === 'string' ? req.body.lastFrameUrl.trim() : ''
 
       const grouped = req.files as
         | Record<string, Express.Multer.File[]>
         | undefined
       const imageFile = grouped?.image?.[0]
-      const lastFrameFile = grouped?.last_frame?.[0]
+      const lastImageFile = grouped?.lastImage?.[0]
+      const lastImageUrlField =
+        typeof req.body?.lastImageUrl === 'string'
+          ? req.body.lastImageUrl.trim()
+          : ''
 
       let image: string
       if (imageFile) {
@@ -367,28 +610,103 @@ app.post(
         return
       }
 
-      let lastFrame: string | undefined
-      if (lastFrameFile) {
-        const mime = lastFrameFile.mimetype || 'application/octet-stream'
-        const b64 = lastFrameFile.buffer.toString('base64')
-        lastFrame = `data:${mime};base64,${b64}`
-      } else if (lastFrameUrlField) {
-        lastFrame = lastFrameUrlField
-      }
-
       const durationRaw = parseInt(String(req.body?.duration ?? '5'), 10)
-      const duration: 5 | 8 = durationRaw === 8 ? 8 : 5
-      const resolution = req.body?.resolution === '720p' ? '720p' : '480p'
+      const duration = Number.isFinite(durationRaw)
+        ? Math.max(2, Math.min(15, durationRaw))
+        : 5
+      const resolution = req.body?.resolution === '1080p' ? '1080p' : '720p'
       const seed = parseOptionalSeed(req.body?.seed)
 
-      const result = await generateWan22I2vSpicy({
-        image,
-        ...(lastFrame ? { lastFrame } : {}),
-        prompt,
-        duration,
-        resolution,
-        seed,
-      })
+      const negativePrompt =
+        typeof req.body?.negative_prompt === 'string'
+          ? req.body.negative_prompt.trim()
+          : ''
+
+      const modelRaw = req.body?.model
+      const model =
+        modelRaw === 'wan22' || modelRaw === 'wan30' || modelRaw === 'seedance'
+          ? modelRaw
+          : 'wan27'
+
+      const lastRaw = req.body?.useLastFrame
+      const useLastFrame = !(
+        lastRaw === false ||
+        lastRaw === 'false' ||
+        lastRaw === '0' ||
+        lastRaw === 'off'
+      )
+      const lastSource = String(req.body?.lastFrameSource ?? 'same')
+        .trim()
+        .toLowerCase()
+      let lastFrame: string | null = null
+      if (
+        (model === 'wan22' || model === 'seedance') &&
+        useLastFrame
+      ) {
+        if (lastSource === 'custom') {
+          if (lastImageFile) {
+            const mime = lastImageFile.mimetype || 'application/octet-stream'
+            lastFrame = `data:${mime};base64,${lastImageFile.buffer.toString('base64')}`
+          } else if (lastImageUrlField) {
+            lastFrame = lastImageUrlField
+          } else {
+            res.status(400).json({
+              error:
+                'Provide a last-frame image: multipart field "lastImage" or lastImageUrl',
+            })
+            return
+          }
+        } else {
+          lastFrame = image
+        }
+      }
+
+      let result
+      if (model === 'wan22') {
+        result = await generateWan22I2vSpicy({
+          image,
+          prompt,
+          duration: duration >= 7 ? 8 : 5,
+          resolution: resolution === '1080p' ? '720p' : resolution,
+          seed,
+          lastFrame,
+          ...(negativePrompt ? { negativePrompt } : {}),
+        })
+      } else if (model === 'seedance') {
+        const { videoUrl, taskId } = await generateSeedanceFastI2v({
+          imageDataUri: image,
+          prompt,
+          duration,
+          useLastFrame,
+          lastFrameDataUri: lastFrame ?? undefined,
+          negativePrompt: negativePrompt || undefined,
+          ratio: parseSeedanceRatio(req.body?.seedanceRatio),
+        })
+        result = {
+          videoUrls: [videoUrl],
+          requestId: taskId,
+          seed: 0,
+        }
+      } else if (model === 'wan30') {
+        // Wan 3.0 Prime: MuleRouter w3.0-video-pro. negative_prompt 미지원이라 미전달.
+        // 720p 선택 시 클라이언트에서 1080p 로 보정(w3.0-video-pro 는 1080p/2k/4k 만).
+        result = await generateW30VideoProI2v({
+          image,
+          prompt,
+          duration,
+          resolution,
+          seed,
+        })
+      } else {
+        result = await generateWan27I2vSpicy({
+          image,
+          prompt,
+          duration,
+          resolution,
+          seed,
+          ...(negativePrompt ? { negativePrompt } : {}),
+        })
+      }
 
       res.json({
         videoUrl: result.videoUrls[0],
