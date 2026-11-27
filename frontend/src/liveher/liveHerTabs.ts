@@ -9,6 +9,7 @@ export type LiveHerTab =
   | 'generalVideoAuto'
   | 'adultVideoBatch'
   | 'adultVideoSingle'
+  | 'seedanceFast'
   | 'edit'
   | 'video'
   | 'grok'
@@ -24,6 +25,7 @@ export const LIVEHER_TAB_LABELS: Record<LiveHerTab, string> = {
   generalVideoAuto: '일반 영상 자동화',
   adultVideoBatch: '성인용 영상 자동화',
   adultVideoSingle: '단일 성인 영상',
+  seedanceFast: 'Seedance 2.0 Fast',
   edit: '편집 (레거시)',
   video: 'I2V 비디오 (레거시)',
   grok: 'Grok',

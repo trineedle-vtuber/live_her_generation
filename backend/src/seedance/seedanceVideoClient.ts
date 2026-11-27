@@ -97,18 +97,28 @@ function elapsedLabel(startedAt: number): string {
   return `${Math.round((Date.now() - startedAt) / 1000)}s`
 }
 
+const MAX_REFERENCE_IMAGES = 9
+
 export async function generateSeedanceFastI2v(params: {
-  imageDataUri: string
+  /** first_frame. 레퍼런스 이미지를 넘기면 사용하지 않습니다. */
+  imageDataUri?: string
   prompt: string
   duration: number
   /** true면 last_frame 을 넣음. false면 first_frame만. 기본 true. */
   useLastFrame?: boolean
   /** last_frame URL/data URI. 없으면 first frame 이미지를 그대로 사용. */
   lastFrameDataUri?: string
+  /**
+   * 첨부 순서 = 프롬프트의 Image 1, Image 2, … (최대 9).
+   * 하나라도 있으면 first/last frame 대신 `reference_image` 로 보냅니다.
+   */
+  referenceImageDataUris?: string[]
   /** 있으면 본문 텍스트에 이어 붙임 (Seedance는 별도 negative_prompt 필드가 없음). */
   negativePrompt?: string
   /** BytePlus `ratio`. 기본 `9:16`. */
   ratio?: SeedanceRatio
+  /** true면 `generate_audio`. 미지정 시 무음. Seedance Fast 탭은 요청에서 true를 기본으로 보냅니다. */
+  generateAudio?: boolean
 }): Promise<{ videoUrl: string; taskId: string }> {
   const apiBase = getBytePlusApiBase()
   const apiKey = requireArkKey()
@@ -116,24 +126,45 @@ export async function generateSeedanceFastI2v(params: {
   const duration = clampDuration(params.duration)
   const useLastFrame = params.useLastFrame !== false
   const ratio = params.ratio === '4:3' ? '4:3' : SEEDANCE_FAST_RATIO
+  const generateAudio = params.generateAudio === true
   const negative = params.negativePrompt?.trim()
   const text = negative ? `${params.prompt}\n\n${negative}` : params.prompt
+  const referenceImages = (params.referenceImageDataUris ?? [])
+    .map((url) => url.trim())
+    .filter(Boolean)
 
-  const content: Array<Record<string, unknown>> = [
-    { type: 'text', text },
-    {
-      type: 'image_url',
-      image_url: { url: params.imageDataUri },
-      role: 'first_frame',
-    },
-  ]
-  if (useLastFrame) {
-    const lastUrl = params.lastFrameDataUri?.trim() || params.imageDataUri
+  const content: Array<Record<string, unknown>> = [{ type: 'text', text }]
+  if (referenceImages.length > 0) {
+    if (referenceImages.length > MAX_REFERENCE_IMAGES) {
+      throw new Error(
+        `Seedance reference images are limited to ${MAX_REFERENCE_IMAGES}.`,
+      )
+    }
+    for (const url of referenceImages) {
+      content.push({
+        type: 'image_url',
+        image_url: { url },
+        role: 'reference_image',
+      })
+    }
+  } else {
+    const firstUrl = params.imageDataUri?.trim()
+    if (!firstUrl) {
+      throw new Error('Seedance first frame image is required.')
+    }
     content.push({
       type: 'image_url',
-      image_url: { url: lastUrl },
-      role: 'last_frame',
+      image_url: { url: firstUrl },
+      role: 'first_frame',
     })
+    if (useLastFrame) {
+      const lastUrl = params.lastFrameDataUri?.trim() || firstUrl
+      content.push({
+        type: 'image_url',
+        image_url: { url: lastUrl },
+        role: 'last_frame',
+      })
+    }
   }
 
   const body = {
@@ -142,7 +173,7 @@ export async function generateSeedanceFastI2v(params: {
     resolution: SEEDANCE_FAST_RESOLUTION,
     ratio,
     duration,
-    generate_audio: false,
+    generate_audio: generateAudio,
     watermark: false,
   }
 
@@ -151,7 +182,10 @@ export async function generateSeedanceFastI2v(params: {
     model,
     duration,
     ratio,
-    lastFrame: useLastFrame ? 1 : 0,
+    imageMode: referenceImages.length > 0 ? 'reference' : 'frames',
+    images: referenceImages.length > 0 ? referenceImages.length : useLastFrame ? 2 : 1,
+    lastFrame: referenceImages.length > 0 ? 0 : useLastFrame ? 1 : 0,
+    audio: generateAudio ? 1 : 0,
     promptChars: text.length,
   })
 

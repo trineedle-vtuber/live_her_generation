@@ -6,6 +6,7 @@ import { presetsRouter } from './routes/presets.js'
 import { comfyRouter } from './routes/comfyRoutes.js'
 import { liveherRouter } from './routes/liveherRoutes.js'
 import { installLiveHerSeedance } from './liveher/installLiveHerSeedance.js'
+import { downloadToBuffer } from './liveher/saveMedia.js'
 import { systemFolderRouter } from './routes/systemFolder.routes.js'
 import { MuleRouterError } from './mulerouter/client.js'
 import { editQwenImageSpicy, SEED_MAX } from './mulerouter/qwenEditSpicy.js'
@@ -714,6 +715,113 @@ app.post(
         requestId: result.requestId,
         seed: result.seed,
       })
+    } catch (e) {
+      handleError(res, e)
+    }
+  },
+)
+
+function fileToDataUri(file: Express.Multer.File): string {
+  const mime = file.mimetype || 'application/octet-stream'
+  return `data:${mime};base64,${file.buffer.toString('base64')}`
+}
+
+app.post(
+  '/api/seedance-fast',
+  upload.fields([
+    { name: 'image', maxCount: 1 },
+    { name: 'lastImage', maxCount: 1 },
+    { name: 'images', maxCount: 9 },
+  ]),
+  async (req, res) => {
+    try {
+      const prompt =
+        typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : ''
+      if (!prompt) {
+        res.status(400).json({ error: 'prompt is required' })
+        return
+      }
+
+      const imageMode =
+        String(req.body?.imageMode ?? 'frames').trim().toLowerCase() ===
+        'reference'
+          ? 'reference'
+          : 'frames'
+      const grouped = req.files as
+        | Record<string, Express.Multer.File[]>
+        | undefined
+
+      const durationRaw = parseInt(String(req.body?.duration ?? '5'), 10)
+      const duration = Number.isFinite(durationRaw) ? durationRaw : 5
+      const ratio = parseSeedanceRatio(req.body?.seedanceRatio)
+      const audioRaw = req.body?.generateAudio
+      const generateAudio = !(
+        audioRaw === false ||
+        audioRaw === 'false' ||
+        audioRaw === '0' ||
+        audioRaw === 'off'
+      )
+
+      let result: { videoUrl: string; taskId: string }
+      if (imageMode === 'reference') {
+        const files = grouped?.images ?? []
+        if (files.length === 0) {
+          res.status(400).json({
+            error: '레퍼런스 이미지를 1장 이상 첨부하세요. (최대 9장)',
+          })
+          return
+        }
+        if (files.length > 9) {
+          res.status(400).json({ error: '레퍼런스 이미지는 최대 9장입니다.' })
+          return
+        }
+        result = await generateSeedanceFastI2v({
+          prompt,
+          duration,
+          ratio,
+          generateAudio,
+          referenceImageDataUris: files.map(fileToDataUri),
+        })
+      } else {
+        const imageFile = grouped?.image?.[0]
+        if (!imageFile) {
+          res.status(400).json({ error: '첫 프레임 이미지를 첨부하세요.' })
+          return
+        }
+        const lastRaw = req.body?.useLastFrame
+        const useLastFrame = !(
+          lastRaw === false ||
+          lastRaw === 'false' ||
+          lastRaw === '0' ||
+          lastRaw === 'off'
+        )
+        const lastSource = String(req.body?.lastFrameSource ?? 'same')
+          .trim()
+          .toLowerCase()
+        let lastFrameDataUri: string | undefined
+        if (useLastFrame && lastSource === 'custom') {
+          const lastImageFile = grouped?.lastImage?.[0]
+          if (!lastImageFile) {
+            res.status(400).json({ error: '끝 프레임 이미지를 첨부하세요.' })
+            return
+          }
+          lastFrameDataUri = fileToDataUri(lastImageFile)
+        }
+        result = await generateSeedanceFastI2v({
+          imageDataUri: fileToDataUri(imageFile),
+          prompt,
+          duration,
+          useLastFrame,
+          lastFrameDataUri,
+          ratio,
+          generateAudio,
+        })
+      }
+
+      const dl = await downloadToBuffer(result.videoUrl)
+      res.setHeader('Content-Type', 'video/mp4')
+      res.setHeader('X-Seedance-Task-Id', result.taskId)
+      res.send(dl.buffer)
     } catch (e) {
       handleError(res, e)
     }

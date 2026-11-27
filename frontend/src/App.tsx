@@ -8,6 +8,7 @@ import WorkspaceSelector from './components/WorkspaceSelector'
 import { useWorkspace } from './context/WorkspaceContext'
 import AdultVideoBatchPanel from './liveher/AdultVideoBatchPanel'
 import AdultVideoSinglePanel from './liveher/AdultVideoSinglePanel'
+import SeedanceFastPanel from './liveher/SeedanceFastPanel'
 import LiveHerGptImage2Panel from './liveher/LiveHerGptImage2Panel'
 import {
   LiveHerAdultRefPanel,
@@ -242,6 +243,13 @@ export default function App() {
           </button>
           <button
             type="button"
+            className={tab === 'seedanceFast' ? 'active' : ''}
+            onClick={() => setTab('seedanceFast')}
+          >
+            Seedance 2.0 Fast
+          </button>
+          <button
+            type="button"
             className={tab === 'edit' ? 'active' : ''}
             onClick={() => setTab('edit')}
           >
@@ -321,6 +329,13 @@ export default function App() {
           mounted={!!panelMounted.adultVideoSingle}
         >
           <AdultVideoSinglePanel presetFields={presetFields} />
+        </TabPanel>
+        <TabPanel
+          id="seedanceFast"
+          activeTab={tab}
+          mounted={!!panelMounted.seedanceFast}
+        >
+          <SeedanceFastPanel />
         </TabPanel>
         <TabPanel id="edit" activeTab={tab} mounted={!!panelMounted.edit}>
           <EditPanel />
