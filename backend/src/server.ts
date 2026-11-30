@@ -17,7 +17,12 @@ import {
 import { generateWan26Image } from './mulerouter/wan26Image.js'
 import { generateWan22I2vSpicy } from './mulerouter/wan22I2vSpicy.js'
 import { generateWan27I2vSpicy } from './mulerouter/wan27I2vSpicy.js'
-import { generateW30VideoProI2v } from './mulerouter/w30VideoPro.js'
+import {
+  generateW30VideoProI2v,
+  generateW30VideoReference,
+  type W30ReferenceRatio,
+  type W30ReferenceResolution,
+} from './mulerouter/w30VideoPro.js'
 import {
   generateSeedanceFastI2v,
   parseSeedanceRatio,
@@ -38,6 +43,11 @@ const upload = multer({
 const grokFileUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 64 * 1024 * 1024, files: 8 },
+})
+
+const wan30RefUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 20 * 1024 * 1024, files: 10 },
 })
 
 const app = express()
@@ -821,6 +831,106 @@ app.post(
       const dl = await downloadToBuffer(result.videoUrl)
       res.setHeader('Content-Type', 'video/mp4')
       res.setHeader('X-Seedance-Task-Id', result.taskId)
+      res.send(dl.buffer)
+    } catch (e) {
+      handleError(res, e)
+    }
+  },
+)
+
+function parseHttpUrlList(raw: unknown, max: number): string[] {
+  const values = Array.isArray(raw) ? raw : raw == null || raw === '' ? [] : [raw]
+  return values
+    .map((v) => (typeof v === 'string' ? v.trim() : ''))
+    .filter(Boolean)
+    .slice(0, max)
+}
+
+app.post(
+  '/api/wan30-prime',
+  wan30RefUpload.fields([{ name: 'images', maxCount: 10 }]),
+  async (req, res) => {
+    try {
+      const prompt =
+        typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : ''
+      if (!prompt) {
+        res.status(400).json({ error: 'prompt is required' })
+        return
+      }
+
+      const grouped = req.files as
+        | Record<string, Express.Multer.File[]>
+        | undefined
+      const imageFiles = grouped?.images ?? []
+      const referenceVideos = parseHttpUrlList(req.body?.referenceVideos, 5)
+      const referenceAudios = parseHttpUrlList(req.body?.referenceAudios, 5)
+      const badVideo = referenceVideos.find((u) => !/^https?:\/\//i.test(u))
+      const badAudio = referenceAudios.find((u) => !/^https?:\/\//i.test(u))
+      if (badVideo || badAudio) {
+        res.status(400).json({
+          error: '레퍼런스 비디오와 오디오는 http(s) URL만 넣을 수 있습니다.',
+        })
+        return
+      }
+      if (
+        imageFiles.length === 0 &&
+        referenceVideos.length === 0 &&
+        referenceAudios.length === 0
+      ) {
+        res.status(400).json({
+          error: '레퍼런스 이미지, 비디오, 오디오 중 하나 이상을 넣으세요.',
+        })
+        return
+      }
+
+      const resolutionRaw = String(req.body?.resolution ?? '1080p')
+        .trim()
+        .toLowerCase()
+      const resolution: W30ReferenceResolution =
+        resolutionRaw === '2k' || resolutionRaw === '4k' ? resolutionRaw : '1080p'
+      const ratioRaw = String(req.body?.ratio ?? 'adaptive').trim().toLowerCase()
+      const ratio: W30ReferenceRatio =
+        ratioRaw === '16:9' ||
+        ratioRaw === '4:3' ||
+        ratioRaw === '1:1' ||
+        ratioRaw === '3:4' ||
+        ratioRaw === '9:16'
+          ? ratioRaw
+          : 'adaptive'
+      const durationRaw = Number(req.body?.duration)
+      const duration = durationRaw === -1 ? -1 : durationRaw
+      const audioOff =
+        req.body?.audio === false ||
+        req.body?.audio === 'false' ||
+        req.body?.audio === '0' ||
+        req.body?.audio === 'off'
+      const extendOff =
+        req.body?.promptExtend === false ||
+        req.body?.promptExtend === 'false' ||
+        req.body?.promptExtend === '0' ||
+        req.body?.promptExtend === 'off'
+
+      const result = await generateW30VideoReference({
+        prompt,
+        referenceImages: imageFiles.map(fileToDataUri),
+        referenceVideos,
+        referenceAudios,
+        resolution,
+        ratio,
+        duration,
+        audio: !audioOff,
+        promptExtend: !extendOff,
+        seed: parseOptionalSeed(req.body?.seed),
+      })
+
+      const videoUrl = result.videoUrls[0]
+      if (!videoUrl) {
+        throw new Error('Wan 3.0 Prime returned no video url')
+      }
+      const dl = await downloadToBuffer(videoUrl)
+      res.setHeader('Content-Type', 'video/mp4')
+      res.setHeader('X-Wan30-Task-Id', result.requestId ?? '')
+      res.setHeader('X-Wan30-Seed', String(result.seed))
       res.send(dl.buffer)
     } catch (e) {
       handleError(res, e)

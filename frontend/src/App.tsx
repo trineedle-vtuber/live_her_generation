@@ -9,6 +9,7 @@ import { useWorkspace } from './context/WorkspaceContext'
 import AdultVideoBatchPanel from './liveher/AdultVideoBatchPanel'
 import AdultVideoSinglePanel from './liveher/AdultVideoSinglePanel'
 import SeedanceFastPanel from './liveher/SeedanceFastPanel'
+import Wan30PrimePanel from './liveher/Wan30PrimePanel'
 import LiveHerGptImage2Panel from './liveher/LiveHerGptImage2Panel'
 import {
   LiveHerAdultRefPanel,
@@ -250,6 +251,13 @@ export default function App() {
           </button>
           <button
             type="button"
+            className={tab === 'wan30Prime' ? 'active' : ''}
+            onClick={() => setTab('wan30Prime')}
+          >
+            Wan 3.0 Prime
+          </button>
+          <button
+            type="button"
             className={tab === 'edit' ? 'active' : ''}
             onClick={() => setTab('edit')}
           >
@@ -336,6 +344,13 @@ export default function App() {
           mounted={!!panelMounted.seedanceFast}
         >
           <SeedanceFastPanel />
+        </TabPanel>
+        <TabPanel
+          id="wan30Prime"
+          activeTab={tab}
+          mounted={!!panelMounted.wan30Prime}
+        >
+          <Wan30PrimePanel />
         </TabPanel>
         <TabPanel id="edit" activeTab={tab} mounted={!!panelMounted.edit}>
           <EditPanel />
