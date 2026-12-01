@@ -9,7 +9,7 @@ import {
 type Ratio = 'adaptive' | '16:9' | '4:3' | '1:1' | '3:4' | '9:16'
 type Resolution = '1080p' | '2k' | '4k'
 
-interface RefImage {
+interface RefFile {
   id: string
   file: File
   url: string
@@ -34,7 +34,7 @@ const thumbStyle = {
   background: '#111',
 }
 
-function newRefImage(file: File): RefImage {
+function newRefFile(file: File): RefFile {
   return {
     id: crypto.randomUUID(),
     file,
@@ -51,7 +51,7 @@ export default function Wan30PrimePanel() {
   const { setActivity } = useLiveHerActivity()
 
   const [prompt, setPrompt] = useState('')
-  const [images, setImages] = useState<RefImage[]>([])
+  const [images, setImages] = useState<RefFile[]>([])
   const imagesRef = useRef(images)
   imagesRef.current = images
   const [videos, setVideos] = useState<UrlRow[]>([])
@@ -118,7 +118,7 @@ export default function Wan30PrimePanel() {
       return
     }
     const incoming = Array.from(files)
-    const added = incoming.slice(0, room).map(newRefImage)
+    const added = incoming.slice(0, room).map(newRefFile)
     setImages((prev) => [...prev, ...added])
     setError(
       incoming.length > room
@@ -516,3 +516,4 @@ function UrlList({
     </div>
   )
 }
+

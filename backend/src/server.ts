@@ -736,6 +736,14 @@ function fileToDataUri(file: Express.Multer.File): string {
   return `data:${mime};base64,${file.buffer.toString('base64')}`
 }
 
+function parseHttpUrlList(raw: unknown, max: number): string[] {
+  const values = Array.isArray(raw) ? raw : raw == null || raw === '' ? [] : [raw]
+  return values
+    .map((v) => (typeof v === 'string' ? v.trim() : ''))
+    .filter(Boolean)
+    .slice(0, max)
+}
+
 app.post(
   '/api/seedance-fast',
   upload.fields([
@@ -837,14 +845,6 @@ app.post(
     }
   },
 )
-
-function parseHttpUrlList(raw: unknown, max: number): string[] {
-  const values = Array.isArray(raw) ? raw : raw == null || raw === '' ? [] : [raw]
-  return values
-    .map((v) => (typeof v === 'string' ? v.trim() : ''))
-    .filter(Boolean)
-    .slice(0, max)
-}
 
 app.post(
   '/api/wan30-prime',
